@@ -6,7 +6,11 @@
 
 AstraPad adds a cross hotbar and party frames to WoW Forever. Highlight a teammate with the D-pad, cast a heal, hit the boss and heal the same teammate again. The selection stays in place until you change or clear it.
 
-[Player guide](AstraPad/README.md) · [What's new in 0.5.1](CHANGELOG.md) · [Report an issue](https://github.com/Raanh/AstraPad/issues) · [Credits](AstraPad/NOTICE.md)
+[Get started](#get-started) · [Hotbar layouts](#hotbar-layouts) · [Party frames](#party-frames) · [Settings](#controller-settings) · [Player guide](AstraPad/README.md) · [Changelog](CHANGELOG.md)
+
+![WoW Forever cross hotbar with Xbox prompts and one double-tap diamond above each trigger][forever-xross]
+
+*WoW Forever style with Xross and Face only. Double-tap LT or RT to use the four slots above that side.*
 
 ## Get started
 
@@ -30,9 +34,54 @@ AstraPad adds a cross hotbar and party frames to WoW Forever. Highlight a teamma
 
 These are Xbox labels. PlayStation, Nintendo and generic prompts are available under **Hotbar → Controller labels**. Type `/apad help` for the full list.
 
+## Hotbar layouts
+
+Open `/apad triggers` to choose the double-tap layout, how many buttons it uses and which set each combination opens. You can give LT then RT a different bar from RT then LT.
+
+**EllesmereUI · Single line · Face only**
+
+![EllesmereUI cross hotbar with four face-button slots in a single row over each trigger][ellesmere-line]
+
+**Starlight · Xross · All eight**
+
+![Starlight Xross layout with two upper diamonds per trigger for all eight inputs][starlight-xross]
+
+**Starlight · Single line · All eight**
+
+![Starlight single-line layout with the same eight double-tap slots above each trigger][starlight-line]
+
+## Party frames
+
+Choose **Group order**, **Tank first** or **Me first** under `/apad frames`. The D-pad follows the visible order. For one-button confirmation, turn on **A to confirm target**. A keeps its usual action when there is no soft selection.
+
+| WoW Forever | Starlight |
+|:---:|:---:|
+| ![WoW Forever preview with five class-colored health bars and thin resource bars][forever-party] | ![Starlight preview with five numbered rows, resource values and a Frostbolt cast][starlight-party] |
+
+*Both previews show one player and four sample teammates. Try them solo with `/apad test`.*
+
+## Controller settings
+
+Open **Star Compass** with `/apad`. Switch tabs with LB and RB. Under **Layout** you can move and resize the hotbar and party frames, or switch the upper-left guide between AstraPad, WoW and Off.
+
+![Star Compass open to Hotbar, showing the visual style, controller labels, button size and spacing][star-compass]
+
+<details>
+<summary>Compare the Party settings in WoW Forever and Starlight</summary>
+
+**WoW Forever** uses class-colored health bars. Adjust the frame dimensions and row gap while the preview is visible.
+
+![WoW Forever party preview next to the Party settings for row order, confirmation and frame size][forever-party-settings]
+
+**Starlight** shows numbered rows, resource values and a cast in progress.
+
+![Starlight party preview and Party settings with a sample Frostbolt cast][starlight-party-settings]
+
+</details>
+
 ## Feedback
 
-For a controller issue, include the addon version, game build, controller, button order and whether you were in combat. Check `/apad errors` and remove player names and private chat from any screenshots.
+[Report an issue](https://github.com/Raanh/AstraPad/issues) with your addon version, game build, controller, button order and whether you were in combat. Check `/apad errors` and remove private chat and other players' names from any screenshots.
 
 ## Build and verification
 
@@ -91,3 +140,13 @@ To roll back, close the game and restore the backed-up folder and settings. Chan
 ## License
 
 [MIT](LICENSE). AstraPad adapts the controller, hotbar, editor and party code of [XIV Forever](https://github.com/waldnercharles/XIVForever) by waldnercharles. It ships its own artwork. See [NOTICE.md](AstraPad/NOTICE.md).
+
+[forever-xross]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/01-wow-forever-xross.png
+[star-compass]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/02-star-compass.png
+[ellesmere-line]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/03-ellesmere-compact.png
+[starlight-xross]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/04-starlight-xross.png
+[starlight-line]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/05-starlight-single-line.png
+[forever-party-settings]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/06-wow-forever-party-settings.png
+[starlight-party-settings]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/07-starlight-party-settings.png
+[forever-party]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/08-wow-forever-party.png
+[starlight-party]: https://raw.githubusercontent.com/Raanh/AstraPad/9a5f2fb95dd654e4aded9e51a2980f8eff0ce6d6/docs/screenshots/09-starlight-party.png
