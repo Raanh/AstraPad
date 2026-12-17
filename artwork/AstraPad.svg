@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="rim" x2="0.28" y2="1">
+      <stop stop-color="#b0ffed"/>
+      <stop offset=".44" stop-color="#23c8c3"/>
+      <stop offset="1" stop-color="#126575"/>
+    </linearGradient>
+    <radialGradient id="night" cx=".5" cy=".2" r=".83">
+      <stop stop-color="#235275"/>
+      <stop offset=".57" stop-color="#102636"/>
+      <stop offset="1" stop-color="#070f1e"/>
+    </radialGradient>
+    <linearGradient id="shell" x2=".12" y2="1">
+      <stop stop-color="#cdfff6"/>
+      <stop offset=".45" stop-color="#53f9da"/>
+      <stop offset="1" stop-color="#0dd7bd"/>
+    </linearGradient>
+    <linearGradient id="light" x2=".35" y2="1">
+      <stop stop-color="#fffadf"/>
+      <stop offset=".56" stop-color="#ffdf72"/>
+      <stop offset="1" stop-color="#ffad2e"/>
+    </linearGradient>
+    <path id="pad" d="M22 62 Q26 43 41 44 L51 45 Q56 58 64 58 Q72 58 77 45 L87 44 Q102 43 106 62 L112 88 C115 105 102 108 93 98 L82 86 H46 L35 98 C26 108 13 105 16 88 Z"/>
+  </defs>
+  <circle cx="64" cy="64" r="63" fill="#04111e"/>
+  <circle cx="64" cy="64" r="62" fill="url(#rim)"/>
+  <circle cx="64" cy="64" r="58" fill="url(#night)"/>
+  <use href="#pad" fill="#081526" transform="translate(0 5)"/>
+  <use href="#pad" fill="#05838d" transform="translate(0 3)"/>
+  <use href="#pad" fill="url(#shell)"/>
+  <path d="M64 10 Q68 31 85 34 Q68 37 64 55 Q60 37 43 34 Q60 31 64 10" fill="url(#light)"/>
+  <g fill="#e1fff6">
+    <circle cx="38" cy="26" r="2.6"/>
+    <circle cx="92" cy="29" r="2.6"/>
+  </g>
+  <g fill="#072434">
+    <rect x="28" y="61" width="26" height="9" rx="2.5"/>
+    <rect x="36.5" y="52.5" width="9" height="26" rx="2.5"/>
+    <circle cx="87" cy="56" r="5"/>
+    <circle cx="87" cy="75" r="5"/>
+    <circle cx="77.5" cy="65.5" r="5"/>
+    <circle cx="96.5" cy="65.5" r="5"/>
+  </g>
+</svg>

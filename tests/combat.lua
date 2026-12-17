@@ -1,0 +1,1625 @@
+-- Run from the workspace with Lua 5.1: lua tests/combat.lua
+-- Exercise the shipped secure wrappers and attributes. Frame priorities,
+-- combat restrictions and casting itself still need checking in WoW.
+local function noop() end
+local function equal(actual, expected, label)
+    assert(actual == expected, label .. ": expected " .. tostring(expected) .. ", got " .. tostring(actual))
+end
+
+local function snippet(source, name)
+    local args = "self, owner, down, message, newstate, ..."
+    return assert(loadstring("return function(" .. args .. ")\n" .. source .. "\nend", name))()
+end
+
+local frames, serial = {}, 0
+local Frame = {
+    RegisterEvent = noop, SetPoint = noop,
+    SetSize = noop, Hide = noop, Show = noop,
+}
+Frame.__index = Frame
+function CreateFrame(kind, name)
+    local frame = setmetatable({name = name, attr = {}, bindings = {}, refs = {}, wraps = {}}, Frame)
+    frames[#frames + 1] = frame
+    if name then
+        assert(not _G[name], "Duplicate frame " .. name)
+        _G[name] = frame
+    end
+    return frame
+end
+function Frame:GetName() return self.name end
+function Frame:RegisterForClicks(...)
+    for _, edge in ipairs({...}) do
+        if edge == "AnyUp" then self.clickOnRelease = true end
+    end
+end
+function Frame:SetScript(event, fn) self[event] = fn end
+function Frame:HookScript(event, fn)
+    if event == "OnAttributeChanged" then self.changed = fn end
+    if event == "OnClick" then self.clickHook = fn end
+end
+function Frame:SetAttribute(key, value)
+    local old = self.attr[key]
+    self.attr[key] = value
+    if old ~= value and self.changed then self.changed(self, key, value) end
+end
+function Frame:SetShown(visible) self.shown = visible end
+function Frame:GetAttribute(key) return self.attr[key] end
+function Frame:SetFrameRef(key, value) self.refs[key] = value end
+function Frame:GetFrameRef(key) return self.refs[key] end
+function Frame:RunAttribute(key, ...)
+    return snippet(assert(self.attr[key], key), key)(self, nil, nil, nil, nil, ...)
+end
+function Frame:SetBindingClick(_, key, name)
+    serial = serial + 1
+    self.bindings[key] = {name = name, serial = serial}
+end
+function Frame:ClearBindings() self.bindings = {} end
+function Frame:ClearBinding(key) self.bindings[key] = nil end
+Frame.SetBinding = Frame.SetBindingClick
+ClearOverrideBindings = Frame.ClearBindings
+SetOverrideBindingClick = Frame.SetBindingClick
+SetOverrideBinding = Frame.SetBinding
+local function binding(key)
+    local newest
+    for _, frame in ipairs(frames) do
+        local entry = frame.bindings[key]
+        if entry and (not newest or newest.serial < entry.serial) then newest = entry end
+    end
+    return newest and newest.name
+end
+
+function SecureHandlerExecute(frame, body) return snippet(body, "execute")(frame) end
+function SecureHandlerWrapScript(frame, event, owner, before, after)
+    if event == "OnClick" then
+        table.insert(frame.wraps, 1, {
+            owner = owner, before = snippet(before, frame.name),
+            after = after and snippet(after, frame.name .. "-post"),
+        })
+    end
+end
+local combat, drivers = false, {}
+local function state(frame, key, value)
+    frame:SetAttribute("state-" .. key, value)
+    local source = frame:GetAttribute("_onstate-" .. key)
+    if source then snippet(source, key)(frame, nil, nil, nil, value) end
+end
+-- Evaluate only the conditions emitted by the form driver. A manual R1 pick
+-- must survive a repeat evaluation until the driver's result actually changes.
+local function form(frame, bonus, index, stealth)
+    frame.bonus, frame.formIndex, frame.stealth = bonus, index, stealth
+    local active = {stealth = stealth or false, nostealth = not stealth}
+    if bonus then active["bonusbar:" .. bonus] = true end
+    if index then active["form:" .. index] = true end
+    for clause in frame.formDriver:gmatch("[^;]+") do
+        local matches = true
+        local condition = clause:match("%[([^%]]+)%]")
+        if condition then
+            for key in condition:gmatch("[^,]+") do
+                if not active[key] then matches = false end
+            end
+        end
+        if matches then
+            local value = assert(clause:match("(%d+)%s*$"), clause)
+            if frame:GetAttribute("state-xivform") ~= value then state(frame, "xivform", value) end
+            return
+        end
+    end
+    error("No default in form driver " .. frame.formDriver)
+end
+function RegisterStateDriver(frame, key, driver)
+    if key == "astraroster" then
+        state(frame, key, driver:find("sample", 1, true) and "sample" or "two")
+    elseif key == "xivform" then
+        assert(not combat, "Form driver registered in combat")
+        frame.formDriver = driver
+        form(frame, frame.bonus, frame.formIndex, frame.stealth)
+    else
+        local fighting, idle = driver:match("^%[combat%]%s+(%w+)%s*;%s*(%w+)$")
+        if fighting then
+            local function change() state(frame, key, combat and fighting or idle) end
+            drivers[#drivers+1] = change
+            change()
+        end
+    end
+end
+
+local held, actions = {}, {}
+local LT, RT, RB, B = "PADLTRIGGER", "PADRTRIGGER", "PADRSHOULDER", "PAD2"
+local buttons = {PADLTRIGGER = 0, PADRTRIGGER = 1, PADRSHOULDER = 2, PADLSHOULDER = 3}
+local units = {player = true, party1 = true, party2 = true, pet = true, target = true}
+local guid = {}
+local native = 181
+C_GamePad = {
+    ButtonBindingToIndex = function(k) return buttons[k] end,
+    GetDeviceMappedState = function() return {buttons = held} end,
+}
+C_GamepadUI = {GetFirstGamepadActionStorageSlotIndex = function() return native end}
+C_Spell = {GetSpellName = function() return "Shoot" end}
+C_Timer = {After = noop}
+InputUtil = {IsGamepadUIEnabled = function() return true end}
+function GetGamePadState() return {buttons = held} end
+function GetBindingAction() return "" end
+function GetCVar() return "NONE" end
+IsAltKeyDown, IsControlKeyDown, IsShiftKeyDown = noop, noop, noop
+function PlayerInCombat() return combat end
+InCombatLockdown = PlayerInCombat
+function IsInGroup() return units.party1 or units.raid1 or false end
+function GetTime() return 100 end
+function GetNumGroupMembers() return 3 end
+function IsInRaid() return units.raid1 == true end
+function UnitExists(u) return units[u] == true end
+function UnitGUID(u) return units[u] and (guid[u] or "GUID-" .. u) end
+function UnitIsUnit(a, b) return a == b end
+function SecureCmdOptionParse(s)
+    if s:find("@target,harm", 1, true) then return "1" end
+    return "0"
+end
+function GetActionInfo(slot)
+    if actions[slot] then return unpack(actions[slot]) end
+end
+local cursor
+function HasAction(slot) return actions[slot] ~= nil end
+function GetCursorInfo() if cursor then return unpack(cursor) end end
+function ClearCursor() cursor = nil end
+function PickupAction(slot) cursor, actions[slot] = actions[slot], nil end
+function PlaceAction(slot) cursor, actions[slot] = actions[slot], cursor end
+function IsSpellHarmful(id) return id == 10 end
+function IsSpellHelpful(id) return id == 20 end
+function IsHelpfulItem(id) return id == 30 end
+function newtable(...) return {...} end
+hooksecurefunc = noop
+local gameBar = {
+    dpadLeftButton = CreateFrame("Button", "GameLeft"),
+    dpadTopButton = CreateFrame("Button", "GameQuests"),
+    faceRightButton = CreateFrame("Button", "GameBags"),
+    faceLeftButton = CreateFrame("Button", "GameSheathe"),
+}
+function gameBar:GetActionButtonByIndex(i)
+    if not self[i] then self[i] = CreateFrame("Button", "GameSlot" .. i) end
+    return self[i]
+end
+function GetBindingKey() return nil end
+GamepadMainActionBarFrame = {PageUnit = {actionBars = {shortcutsBar = gameBar}}}
+
+local app = {active = true, CrossbarView = {refreshSlots = noop, refresh = noop}, PartyList = {
+    UNITS = {"player", "party1", "party2", "party3", "party4"},
+    shows = function() return true end, layout = noop, restyle = noop,
+}, Theme = {refresh = noop, checkLook = noop}, OptionsView = {draw = noop, hide = noop}}
+function app.PartyList.preview(visible) app.PartyList.testing = visible end
+for _, file in ipairs({"Core","Log","Layout","Party","Actions","Controls","Pad","Binds","Keybinds",
+                       "Crossbar","PartyNav","CrossbarEdit","Options"}) do
+    assert(loadfile("AstraPad/" .. file .. ".lua"))("AstraPad", app)
+end
+UIParent = {GetWidth = function() return 1920 end, GetHeight = function() return 1080 end}
+app.Layout.add("xhb", {
+    GetWidth = function() return 600 end, GetHeight = function() return 200 end,
+    SetScale = noop, SetPoint = noop, ClearAllPoints = noop,
+})
+app.Party.own = {}
+for i, unit in ipairs(app.PartyList.UNITS) do
+    local marks = {}
+    for _, kind in ipairs(app.Party.KINDS) do marks[kind] = CreateFrame("Frame") end
+    app.Party.own[i] = {unit = unit, frame = unit}
+    app.Party.marks[unit] = marks
+end
+local bar, nav = app.Crossbar, app.PartyNav
+assert(bar.enable())
+nav.refresh()
+local header = bar.header
+local function fire(event)
+    for _, fn in ipairs(app.handlers[event]) do fn(event) end
+end
+local function setCombat(inFight)
+    combat = inFight
+    for _, driver in ipairs(drivers) do driver() end
+    fire(combat and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED")
+end
+
+-- Simulate key transitions with the actual scripts installed by the addon.
+-- A wrapper's second result supplies the optional post-action message.
+local function click(key, down, nativeButton)
+    if buttons[key] then held[buttons[key] + 1] = down end
+    local name = assert(binding(key) or nativeButton, "No binding for " .. key)
+    local button = assert(_G[name], "No button called " .. name)
+    local after = {}
+    for _, wrapper in ipairs(button.wraps) do
+        local result, message = wrapper.before(button, wrapper.owner, down)
+        if result == false then return nil, false end
+        if message and wrapper.after then after[#after+1] = {wrapper, message} end
+    end
+    if button.OnClick and (down or button.clickOnRelease) then button:OnClick("LeftButton", down) end
+    if button.clickHook then button:clickHook("LeftButton", down) end
+    local unit = button:GetAttribute("unit")
+    for i = #after, 1, -1 do
+        local wrapper, message = unpack(after[i])
+        wrapper.after(button, wrapper.owner, down, message)
+    end
+    return unit, true
+end
+local function trigger(key, down, expected)
+    click(key, down)
+    equal(bar.state().mode, expected, key .. (down and " press" or " release"))
+end
+local function action(key, kind, id, expected)
+    local name = assert(binding(key), key)
+    assert(name:match("^AstraPadPress%d+$"), key .. " routed to " .. name)
+    local button = _G[name]
+    local slot = assert(button:GetAttribute("action"))
+    local function modifiers(enabled, phase)
+        for _, flag in ipairs({"checkselfcast", "checkfocuscast", "checkmouseovercast"}) do
+            equal(not not button:GetAttribute(flag), enabled, key .. " " .. phase .. " " .. flag)
+        end
+    end
+    actions[slot] = {kind, id}
+    local unit = click(key, true)
+    equal(unit, expected, key .. " " .. kind .. " destination")
+    modifiers(expected == nil, "press")
+    click(key, false)
+    equal(button:GetAttribute("unit"), nil, key .. " released unit")
+    modifiers(true, "release")
+end
+
+local function allSlots()
+    local seen = {}
+    local function unique(slot)
+        assert(type(slot) == "number" and slot > 0 and not seen[slot], "Missing or duplicate slot " .. tostring(slot))
+        seen[slot] = true
+    end
+    for set = 1, 8 do
+        for i = 1, 8 do
+            unique(bar.slotFor(set, "L", i))
+            unique(bar.slotFor(set, "R", i))
+        end
+    end
+    for i = 1, 8 do
+        unique(bar.extraSlot(1, i))
+        unique(bar.extraSlot(2, i))
+    end
+end
+allSlots()
+for i, offset in ipairs({5,4,6,7,9,8,10,11}) do
+    equal(bar.slotFor(1, "L", i), native + offset, "first row native order")
+    equal(bar.slotFor(2, "R", i), native + offset + 36, "double-tap native order")
+    equal(bar.extraSlot(1, i), native + offset + 16, "left-then-right native order")
+    equal(bar.extraSlot(2, i), native + offset + 44, "right-then-left native order")
+end
+native = nil
+bar.map = bar.layout()
+allSlots()
+native = 181
+bar.map = bar.layout()
+local function slots(set, side)
+    for i, key in ipairs(app.Pad.SLOT_KEYS) do
+        local expected = set == "X" and bar.extraSlot(side, i) or bar.slotFor(set, side, i)
+        local button = "AstraPadPress" .. i
+        equal(binding(key), button, key .. " binding")
+        equal(_G[button]:GetAttribute("action"), expected, key .. " slot")
+    end
+end
+
+do
+    app.PartyList.order = {3,2,1,4,5}
+    nav.syncOrder()
+    setCombat(true)
+    click("PADDDOWN", true)
+    equal(nav.pick(),"party2","first sorted tank")
+    trigger(LT,true,"L")
+    action(B,"spell",20,"party2")
+    action(B,"spell",10,nil)
+    trigger(LT,false,"none")
+    click("PADDDOWN", true)
+    equal(nav.pick(),"party1","second sorted healer")
+    click("PADDDOWN", true)
+    equal(nav.pick(),"player","third sorted self")
+    trigger(RT,true,"R")
+    action(B,"spell",20,"player")
+    trigger(RT,false,"none")
+    click("PADDDOWN",true)
+    equal(nav.pick(),"party2","wrap skipped empty slots")
+    units.party2 = nil
+    state(nav.header, "astraroster", "one")
+    click("PADDUP",true)
+    equal(nav.pick(),"party1","skip departed tank at start of still-frozen order")
+    units.party2 = true
+    state(nav.header, "astraroster", "two")
+    setCombat(false)
+    app.PartyList.order = nil
+    nav.syncOrder()
+    for i=1,5 do state(header,"xivtick","idle") end
+    print("PASS: sorted secure traversal, heals on tank and self, hostile targeting and mid-combat departures")
+end
+
+setCombat(true)
+equal(binding("PADFORWARD"), nil, "Start stays with WoW")
+equal(binding("PADBACK"), nil, "Back outside the hotbar")
+click("PADDDOWN", true)
+equal(nav.pick(), "player", "first party row")
+click("PADDUP", true)
+equal(nav.pick(), "party2", "wrap and skip pets")
+click("PADDUP", true)
+equal(nav.pick(), "party1", "select ally")
+equal(app.Party.marks.party1.soft.shown, true, "highlight on ally")
+equal(app.Party.marks.player.soft.shown, false, "previous highlight cleared")
+equal(binding("PAD1"), nil, "A does not promote ally")
+equal(binding(B), "AstraPadNavCancel", "bare B cancels")
+click("PADDRIGHT", true)
+assert(AstraPadNavRight:GetAttribute("macrotext"):find("/targetenemy", 1, true))
+equal(nav.pick(), "party1", "cycling enemies keeps selection")
+trigger(LT, true, "L")
+slots(1, "L")
+action(B, "spell", 20, "party1")
+action(B, "spell", 10, nil)
+action(B, "spell", 20, "party1")
+action("PADDUP", "item", 30, "party1")
+action("PAD1", "macro", 20, nil)
+equal(nav.pick(), "party1", "persistent after heal, attack, heal, item, macro")
+trigger(LT, false, "none")
+equal(binding(B), "AstraPadNavCancel", "B restored")
+print("PASS: soft selection, heal / attack / heal, items, macros, trigger+B")
+
+for _, key in ipairs({LT, RT}) do
+    local side = key == LT and "L" or "R"
+    trigger(key, true, side)
+    slots(1, side)
+    trigger(key, false, "none")
+    trigger(key, true, "WX" .. side)
+    slots(2, side)
+    action(B, "spell", 20, "party1")
+    trigger(key, false, "none")
+end
+for _, pair in ipairs({{LT, RT, "L", "LR", 1}, {RT, LT, "R", "RL", 2}}) do
+    local a, b, side, mode, extra = unpack(pair)
+    trigger(a, true, side)
+    trigger(b, true, mode)
+    slots("X", extra)
+    action(B, "spell", 20, "party1")
+    trigger(b, false, side)
+    trigger(a, false, "none")
+end
+trigger(LT, true, "L")
+trigger(LT, false, "none")
+for i = 1, 5 do state(header, "xivtick", "idle") end
+trigger(LT, true, "L")
+action(B, "spell", 10, nil)
+trigger(LT, false, "none")
+print("PASS: hold, double tap, tap timeout, expanded hold in both orders")
+
+do
+    local class, forms = "DRUID", {5487, 783, 768}
+    function UnitClass() return class, class end
+    function GetNumShapeshiftForms() return #forms end
+    function GetShapeshiftFormInfo(i) return nil, false, true, forms[i] end
+    local rows = {}
+    for _, row in ipairs(app.Options.pages[5]) do rows[row.key] = row end
+    local function option(key, value)
+        local row = assert(rows[key], key)
+        equal(row.apply, "inputs", key .. " reconfigures secure bindings")
+        app.Options.setValue(row, value)
+    end
+    local function pick(key, set)
+        trigger(RB, true, "PICK")
+        click(key, true)
+        trigger(RB, false, "none")
+        equal(bar.store().set, set, "saved manual set")
+        equal(bar.baseSet(), set, "R1 overrides form")
+    end
+    local function check(mode, set, side)
+        slots(set, side)
+        for i = 1, 8 do
+            equal(app.CrossbarEdit.actionFor(mode, i), _G["AstraPadPress"..i]:GetAttribute("action"),
+                "editor and cast agree on " .. mode .. i)
+        end
+    end
+
+    equal(app.setting("xhbForms"), true, "forms enabled by default")
+    form(header, 1, 3, true)
+    equal(bar.baseSet(), 5, "fresh profile follows form from the start")
+    setCombat(false)
+    option("xhbForms", false)
+    equal(app.db().xhbForms, false, "persist explicit opt-out")
+    equal(header.formDriver, "0", "disabling forms removes automatic routes")
+    form(header, 1, 3, true)
+    equal(bar.baseSet(), 1, "disabled while prowling")
+    setCombat(false)
+    option("xhbForms", true)
+    equal(bar.baseSet(), 5, "Prowl inherits Cat by default")
+    for page = 1, 4 do
+        form(header, page)
+        equal(bar.baseSet(), page + 4, "default bonus page " .. page)
+    end
+    form(header, nil, 1)
+    equal(bar.baseSet(), 7, "Bear after powershift without bonus page")
+    form(header, nil, 2)
+    equal(bar.baseSet(), 1, "travel form leaves manual set alone")
+    form(header, nil, 3)
+    equal(bar.baseSet(), 5, "Cat after powershift without bonus page")
+    option("xhbForm1", 2)
+    option("xhbForm2", 0)
+    option("xhbForm3", 8)
+    option("xhbForm4", 2)
+    option("xhbStealthSet", 6)
+    form(header)
+    setCombat(true)
+    pick("PAD1", 3)
+    trigger(LT, true, "L")
+    form(header, 1, 3)
+    check("L", 2, "L")
+    option("xhbStealthSet", 8)
+    equal(app.setting("xhbStealthSet"), 6, "combat blocks form configuration")
+    form(header, 1, 3, true)
+    check("L", 6, "L")
+    assert(bar.formsSummary():find("stealth override  /  active set 6  /  manual set 3", 1, true))
+    form(header, 1, 3)
+    check("L", 2, "L")
+    assert(bar.formsSummary():find("page 1  /  active set 2  /  manual set 3", 1, true))
+    form(header, 1, 3, true)
+    check("L", 6, "L")
+    action(B, "spell", 20, "party1")
+    trigger(RT, true, "LR")
+    form(header, 3, 1)
+    check("LR", "X", 1)
+    trigger(RT, false, "L")
+    check("L", 8, "L")
+    form(header, 2)
+    check("L", 3, "L")
+    form(header)
+    equal(bar.store().set, 3, "automatic states never overwrite saved set")
+    action(B, "spell", 20, "party1")
+    trigger(LT, false, "none")
+    form(header, 1, 3)
+    pick("PAD4", 1)
+    form(header, 1, 3)
+    equal(bar.baseSet(), 1, "manual selection lasts while in Cat")
+    form(header, 4)
+    equal(bar.baseSet(), 2, "distinct forms mapped to same set reapply on transition")
+    form(header)
+    equal(bar.baseSet(), 1, "leave form restores latest manual selection")
+
+    -- Learning Dire Bear changes the stance list, which must be rebuilt
+    -- out of combat even if the form did not change again on combat exit.
+    forms[4] = 9634
+    fire("UPDATE_SHAPESHIFT_FORMS")
+    form(header, nil, 4)
+    equal(bar.baseSet(), 1, "new stance list deferred in combat")
+    setCombat(false)
+    equal(bar.baseSet(), 8, "learned Dire Bear fallback after combat")
+    form(header)
+    app.store("xhbLRBar", "UR")
+    assert(bar.refresh())
+    setCombat(true)
+    trigger(LT, true, "L")
+    trigger(RT, true, "LR")
+    check("LR", 2, "R")
+    form(header, 3)
+    check("LR", 1, "R")
+    equal(bar.routeSlot("lr", 1), bar.slotFor(1, "R", 1), "view and combat agree on relative routes")
+    action(B, "spell", 20, "party1")
+    trigger(RT, false, "L")
+    trigger(LT, false, "none")
+    equal(nav.pick(), "party1", "persistent ally across forms, stealth, and direct picks")
+    setCombat(false)
+    app.store("xhbLRBar", nil)
+    class, forms = "ROGUE", {}
+    app.store("xhbForm1", 99)
+    app.store("xhbStealthSet", "bad")
+    assert(bar.refresh())
+    form(header, nil, nil, true)
+    equal(bar.baseSet(), 5, "invalid saved sets fall back to Rogue stealth defaults")
+    option("xhbForm1", 4)
+    equal(bar.baseSet(), 4, "Rogue stealth follows page 1 without a bonus bar")
+    option("xhbForms", false)
+    equal(bar.baseSet(), 1, "disabling during stealth restores manual set")
+    form(header)
+    for page = 1, 4 do app.store("xhbForm" .. page, nil) end
+    app.store("xhbStealthSet", nil)
+    UnitClass, GetNumShapeshiftForms, GetShapeshiftFormInfo = nil, nil, nil
+    setCombat(true)
+    print("PASS: default-on form and stealth paging, powershift fallback, R1, trigger routes, editor and party selection")
+end
+
+-- Rotate every destination through every combo. Keep the four destinations
+-- different so a crossed setting, trigger order or side cannot pass by chance.
+do
+    local combos = {
+        {"xhbWXL", "WXL", LT, LT}, {"xhbWXR", "WXR", RT, RT},
+        {"xhbLRBar", "LR", LT, RT}, {"xhbRLBar", "RL", RT, LT},
+    }
+    local destinations = {
+        "3R", "5L", "7R", "8L", "X1", "X2", "1L", "1R", "2L", "2R",
+        "3L", "4L", "4R", "5R", "6L", "6R", "7L", "8R",
+    }
+    local function verify(mode, destination)
+        local a, b = destination:sub(1, 1), destination:sub(2)
+        local set, side = tonumber(a) or a, tonumber(b) or b
+        slots(set, side)
+        for i = 1, 8 do
+            local slot = set == "X" and bar.extraSlot(side, i) or bar.slotFor(set, side, i)
+            local label = mode .. " to " .. destination .. " slot " .. i
+            equal(bar.routeSlot(mode:lower(), i), slot, label .. " display")
+            equal(app.CrossbarEdit.actionFor(mode, i), slot, label .. " editor")
+        end
+    end
+    local function exercise(combo, destination)
+        local _, mode, first, second = unpack(combo)
+        local side = first == LT and "L" or "R"
+        trigger(first, true, side)
+        slots(1, side)
+        if first == second then trigger(first, false, "none") end
+        trigger(second, true, mode)
+        verify(mode, destination)
+        action(B, "spell", 20, "party1")
+        action("PAD1", "spell", 10, nil)
+        if first ~= second then
+            trigger(second, false, side)
+            slots(1, side)
+        end
+        trigger(first, false, "none")
+        equal(bar.baseSet(), 1, mode .. " keeps the base set")
+        equal(nav.pick(), "party1", mode .. " keeps the selected ally")
+        equal(binding(B), "AstraPadNavCancel", mode .. " restores bare B")
+    end
+    setCombat(false)
+    for offset = 0, #destinations - 1 do
+        local routes = {}
+        for i, combo in ipairs(combos) do
+            routes[i] = destinations[(offset + i - 1) % #destinations + 1]
+            app.store(combo[1], routes[i])
+        end
+        assert(bar.refresh())
+        setCombat(true)
+        for i, combo in ipairs(combos) do exercise(combo, routes[i]) end
+        setCombat(false)
+    end
+
+    -- A refresh must replace the active slots before display listeners run,
+    -- even without a new trigger edge. Then restore the original assignments.
+    trigger(RT, true, "R")
+    trigger(LT, true, "RL")
+    local watching, displayed = true, nil
+    bar.onChange(function()
+        if watching then displayed = AstraPadPress8:GetAttribute("action") end
+    end)
+    for _, combo in ipairs(combos) do app.store(combo[1], nil) end
+    assert(bar.refresh())
+    watching = false
+    equal(displayed, bar.extraSlot(2, 8), "refresh publishes new held action")
+    verify("RL", "X2")
+    trigger(LT, false, "R")
+    trigger(RT, false, "none")
+    setCombat(true)
+    for i, route in ipairs({"2L", "2R", "X1", "X2"}) do exercise(combos[i], route) end
+    print("PASS: all four combos cast and edit each of 18 routes, preserving the base set and ally")
+end
+
+local setKeys = {"PAD4", B, "PAD1", "PAD3", "PADDUP", "PADDRIGHT", "PADDDOWN", "PADDLEFT"}
+for set, key in ipairs(setKeys) do
+    trigger(RB, true, "PICK")
+    click(key, true)
+    trigger(RB, false, "none")
+    equal(bar.baseSet(), set, "set " .. set)
+    trigger(RT, true, "R")
+    slots(set, "R")
+    action(B, "spell", 20, "party1")
+    trigger(RT, false, "none")
+end
+print("PASS: distinct crossbar slots, all 8 set choices and persistent healing across sets")
+do
+    local lb = "PADLSHOULDER"
+    local function shortcuts()
+        assert(bar.state().layer)
+        equal(binding(B), "GameBags", "bags win over cancel")
+        equal(binding("PADDUP"), "GameQuests", "quests win over nav")
+        equal(binding("PAD3"), "TOGGLEQUESTLOG", "quest map replaces sheath on either shoulder order")
+        equal(binding("PAD4"), "AstraPadShortcutIdle", "missing shortcut cannot pick a set")
+        click(B, true)
+        click("PADDUP", true)
+        equal(bar.baseSet(), 8, "unchanged set")
+        equal(nav.pick(), "party1", "unchanged ally")
+    end
+    local function after()
+        assert(not bar.state().layer)
+        equal(AstraPadSetKey:GetAttribute("type"), nil, "no target tap after shortcut")
+        equal(binding(B), "AstraPadNavCancel", "party cancel restored")
+        equal(binding("PADDUP"), "AstraPadNavUp", "party selection restored")
+        equal(binding(lb), nil, "standalone L1 stays native")
+        equal(binding("PAD3"), nil, "X returns to the game")
+    end
+    -- R1 first. The secure handler both owns and releases L1.
+    trigger(RB, true, "PICK")
+    equal(binding(B), "AstraPadPick7", "R1 alone picks set 2")
+    trigger(lb, true, "PICK")
+    shortcuts()
+    trigger(lb, false, "PICK")
+    equal(binding(B), "AstraPadPick7", "R1 alone recovers picker")
+    equal(binding("PAD3"), "AstraPadPick6", "R1 + X still picks set 4")
+    trigger(RB, false, "none")
+    after()
+    -- L1 first. The native shoulder must receive its own release. The
+    -- modifier-consumption click is explicitly up so no action page changes.
+    held[4] = true
+    trigger(RB, true, "PICK")
+    equal(binding(lb), nil, "no theft of native L1 release")
+    equal(AstraPadSetKey:GetAttribute("macrotext"), "/click GameLeft LeftButton 0", "L1 consumed on up")
+    shortcuts()
+    trigger(RB, false, "none")
+    held[4] = false
+    after()
+    -- Lost shoulder release recovered by the state driver's next tick.
+    trigger(RB, true, "PICK")
+    trigger(lb, true, "PICK")
+    held[3], held[4] = false, false
+    state(header, "xivtick", "idle")
+    equal(bar.state().mode, "none", "recovered lost release")
+    after()
+    print("PASS: both shoulder orders in combat, modifier release, eight-set picker and soft target retained")
+end
+click("PADDDOWN", true)
+equal(nav.pick(), "party2", "changing selections")
+click(B, true)
+equal(nav.pick(), nil, "B clears soft selection")
+equal(app.Party.marks.party2.soft.shown, false, "B clears highlight")
+equal(binding(B), nil, "B released after cancel")
+trigger(RT, true, "R")
+action(B, "spell", 20, nil)
+trigger(RT, false, "none")
+print("PASS: changing ally and cancelling with bare B")
+
+-- A window should be able to claim the D-pad and B until it closes.
+setCombat(false)
+click("PADDDOWN", true)
+click("PADDDOWN", true)
+local menu = {name = "Bags", bindings = {
+    PAD2 = true, PADDUP = true, PADDDOWN = true, PADDLEFT = true, PADDRIGHT = true,
+}}
+local stack = {}
+GamepadSharedUtility = {InputBindingManager = {bindingSetStack = stack}}
+do
+    local blocked = function() error("Unexpected native hook or event change") end
+    local mgr = GamepadSharedUtility.InputBindingManager
+    mgr.AddBindingSet, mgr.RemoveSet, mgr.ClearBindings = blocked, blocked, blocked
+    GamepadMainActionBarFrame.PageUnit.UnregisterEvent = blocked
+    GamepadMainActionBarFrame.PageUnit.RegisterEvent = blocked
+    GamepadMainActionBarFrame.PageUnit.InitializeGamepad = blocked
+    local savedHook = hooksecurefunc
+    hooksecurefunc = blocked
+    app.Binds.watch()
+    local poll = function() app.Binds.owner:OnUpdate(0.06) end
+    local before = serial
+    poll()
+    poll()
+    equal(serial, before, "no writes on unchanged bindings")
+    local prev = GamepadMainActionBarFrame.PageUnit.actionBars.shortcutsBar
+    GamepadMainActionBarFrame.PageUnit.actionBars.shortcutsBar = nil
+    assert(bar.refresh())
+    trigger(RB, true, "PICK")
+    trigger("PADLSHOULDER", true, "PICK")
+    equal(binding(B), "OPENALLBAGS", "fallback bags")
+    equal(binding("PADDUP"), "TOGGLEQUESTLOG", "fallback quest log")
+    equal(binding("PAD3"), "TOGGLEQUESTLOG", "quest map without a named game bar")
+    trigger("PADLSHOULDER", false, "PICK")
+    trigger(RB, false, "none")
+    GamepadMainActionBarFrame.PageUnit.actionBars.shortcutsBar = prev
+    assert(bar.refresh())
+    hooksecurefunc = savedHook
+    trigger(RB, true, "PICK")
+    trigger("PADLSHOULDER", true, "PICK")
+    equal(binding(B), "GameBags", "bags ready")
+    stack[1] = menu
+    poll()
+    equal(bar.state().mode, "none", "window ends shortcut input")
+    assert(not bar.state().layer and bar.state().window)
+    held[3], held[4] = false, false
+    before = serial
+    poll()
+    equal(serial, before, "no rebinding while menu stays open")
+    print("PASS: passive gamepad observation, fallback commands and window opening during a chord")
+end
+for key in pairs(menu.bindings) do equal(binding(key), nil, "window owns " .. key) end
+equal(nav.pick(), "party1", "window preserves selection")
+setCombat(true)
+equal(binding(B), "AstraPadNavCancel", "B restored on pull")
+equal(binding("PADDDOWN"), "AstraPadNavDown", "D-pad restored on pull")
+setCombat(false)
+for key in pairs(menu.bindings) do equal(binding(key), nil, "window owns " .. key .. " after combat") end
+stack[1] = nil
+app.Binds.observe()
+equal(binding(B), "AstraPadNavCancel", "B restored after window")
+equal(binding("PADDDOWN"), "AstraPadNavDown", "navigation restored after window")
+print("PASS: bag controls yield and restore")
+
+-- Use the editor's real click handlers with a simulated action cursor.
+local edit = app.CrossbarEdit
+local from, to = bar.slotFor(8, "L", 5), bar.slotFor(8, "L", 8)
+actions[from], actions[to] = {"spell", 100}, {"spell", 200}
+trigger(LT, true, "L")
+click("PADBACK", true)
+assert(edit.active, "Trigger + Back should enter edit mode")
+click("PAD4", true)
+click("PAD1", true)
+equal(actions[from][2], 200, "first swapped button")
+equal(actions[to][2], 100, "second swapped button")
+equal(GetCursorInfo(), nil, "swap leaves cursor empty")
+click("PAD4", true)
+click("PAD4", true)
+trigger(LT, false, "none")
+assert(edit.dialog, "Removal requires confirmation")
+equal(binding("PADDLEFT"), "AstraPadEditLeft", "editor owns left")
+equal(binding(B), "AstraPadEditCancel", "editor owns B")
+click(B, true)
+equal(actions[from][2], 200, "cancel keeps action")
+equal(nav.pick(), "party1", "cancel keeps selection")
+click("PADBACK", true)
+equal(edit.active, false, "Back exits editor")
+equal(binding(B), "AstraPadNavCancel", "restored party cancel")
+print("PASS: controller editor, swap, remove confirmation, B priority")
+
+-- A quick release after a real edit must not count as an empty tap. No
+-- timer ticks separate entering the editor, selecting and moving the spell.
+for i = 1, 5 do state(header, "xivtick", "idle") end
+trigger(LT, true, "L")
+click("PADBACK", true)
+trigger(LT, false, "none")
+equal(edit.active, true, "edit remains active after releasing LT")
+trigger(LT, true, "L")
+equal(binding("PAD4"), "AstraPadEdit5", "source button edited, not cast")
+click("PAD4", true)
+trigger(LT, false, "none")
+equal(edit.source, from, "quick source stays on current set")
+trigger(LT, true, "L")
+click("PAD1", true)
+trigger(LT, false, "none")
+equal(actions[from][2], 100, "quick swap restores source")
+equal(actions[to][2], 200, "quick swap restores destination")
+equal(edit.source, nil, "swap finished")
+
+-- An empty tap still arms the second row, even in edit mode. Use its actual
+-- bindings to move from set 2 left to set 2 right without touching set 8.
+local wxFrom, wxTo = bar.slotFor(2, "L", 5), bar.slotFor(2, "R", 8)
+actions[wxFrom], actions[wxTo] = {"spell", 301}, nil
+for _, key in ipairs({LT, RT}) do
+    local side = key == LT and "L" or "R"
+    trigger(key, true, side)
+    trigger(key, false, "none")
+    trigger(key, true, "WX" .. side)
+    click(key == LT and "PAD4" or "PAD1", true)
+    trigger(key, false, "none")
+end
+equal(actions[wxFrom], nil, "deliberate left double tap selects source")
+equal(actions[wxTo][2], 301, "deliberate right double tap moves to second row")
+equal(actions[from][2], 100, "double taps leave current set alone")
+equal(actions[to][2], 200, "double taps leave destination on current set alone")
+click("PADBACK", true)
+equal(edit.active, false, "exit after rapid edits")
+print("PASS: quick trigger edits keep the current set, empty double taps edit set 2")
+
+-- Enter Options through the actual editor button and exercise its own click
+-- handlers. Only the rendering of the menu and the party preview are stubbed.
+local options = app.Options
+do
+    local function tap(key)
+        local before = binding(key)
+        click(key, true)
+        if binding(key) == before then click(key, false) end
+    end
+    local function modal()
+        equal(options.open, true, "options open")
+        equal(bar.state().window, true, "bar yields to options")
+        for _, key in ipairs({"PAD1", B, "PAD3", "PAD4", "PADBACK", "PADDUP", "PADDDOWN",
+                              "PADDLEFT", "PADDRIGHT", LT, RT, "PADLSHOULDER", RB}) do
+            for _, variant in ipairs(app.Pad.allVariants(key)) do
+                assert((binding(variant) or ""):match("^AstraPadOption_"), "menu lost " .. variant)
+            end
+        end
+        equal(binding("ESCAPE"), "AstraPadOption_cancel", "menu escape")
+        equal(nav.pick(), "party1", "menu preserves ally")
+        equal(bar.baseSet(), 8, "options keep current set")
+    end
+    trigger(LT, true, "L")
+    click("PADBACK", true)
+    equal(edit.active, true, "Back with LT opens editor")
+    equal(binding("PAD4"), "AstraPadEdit5", "held Y remains an edit slot")
+    trigger(LT, false, "none")
+    equal(binding("PAD4"), "AstraPadEditOptions", "bare Y opens options")
+    click("PAD4", true)
+    equal(edit.active, false, "options take over from editor")
+    equal(edit.start(), false, "editor cannot overlap options")
+    modal()
+    app.Binds.commit()
+    tap(LT)
+    tap(RT)
+    equal(bar.state().mode, "none", "menu consumes triggers")
+    tap(RB)
+    equal(options.row().key, "xhbWXL", "RB enters trigger routes")
+    equal(#options.routes, 18, "all set sides and both extras offered")
+    local oldSlot, newSlot = bar.slotFor(2, "L", 7), bar.slotFor(3, "R", 7)
+    local oldSpell, newSpell = assert(actions[oldSlot]), assert(actions[newSlot])
+    tap("PADDRIGHT")
+    tap("ALT-PADDRIGHT")
+    tap("PAD1")
+    equal(app.setting("xhbWXL"), "3R", "menu remaps double LT")
+    equal(app.setting("xhbWXR"), "2R", "double RT unchanged")
+    equal(actions[oldSlot], oldSpell, "route changes preserve former destination")
+    equal(actions[newSlot], newSpell, "route changes preserve new destination")
+    equal(GetCursorInfo(), nil, "no action picked up")
+    tap("PADDDOWN")
+    equal(options.row().key, "xhbWXR", "down changes row")
+    tap("PADDUP")
+    modal()
+    click("ESCAPE", true)
+    equal(options.open, false, "Escape closes options")
+    equal(binding("ESCAPE"), nil, "Escape released")
+    equal(binding(B), "AstraPadNavCancel", "party cancel restored")
+    equal(bar.state().window, false, "bar restored")
+    trigger(LT, true, "L")
+    trigger(LT, false, "none")
+    trigger(LT, true, "WXL")
+    slots(3, "R")
+    action(B, "spell", 20, "party1")
+    trigger(LT, false, "none")
+    print("PASS: editor Y opens options, D-pad remaps a route, Escape restores combat and targeting")
+
+    options.toggle(4)
+    tap("PAD1")
+    equal(options.moving, "xhb", "A opens hotbar mover")
+    local x, scale = app.setting("xhbX"), app.setting("xhbScale")
+    click("PADDRIGHT", true)
+    equal(options.held, "right", "direction repeats while pressed")
+    click("PADDRIGHT", false)
+    equal(options.held, nil, "release stops repeating")
+    equal(app.setting("xhbX"), x + 10, "coarse movement")
+    tap("PAD3")
+    tap("PADDLEFT")
+    tap(RB)
+    equal(app.setting("xhbX"), x + 9, "fine movement")
+    equal(app.setting("xhbScale"), scale + 1, "fine scaling")
+    tap(B)
+    equal(app.setting("xhbX"), x, "B restores original position")
+    equal(app.setting("xhbScale"), scale, "B restores original scale")
+    modal()
+    tap("PADLSHOULDER")
+    equal(options.page, 3, "LB opens party options")
+    equal(not not app.PartyList.testing, false, "real party needs no preview")
+    tap("PADLSHOULDER")
+    tap("PAD4")
+    equal(app.setting("xhbWXL"), "2L", "Y resets only selected route")
+    equal(app.CrossbarEdit.actionFor("WXL", 8), bar.slotFor(2, "L", 8), "edit slot after reset")
+    modal()
+    setCombat(true)
+    equal(options.open, false, "combat closes options")
+    equal(app.Binds.claims["xhb-options"], nil, "no stale menu claim")
+    equal(next(app.Binds.editOwner.bindings), nil, "secure combat handler releases all modal variants")
+    equal(binding("ESCAPE"), nil, "Escape free in combat")
+    equal(binding("PADBACK"), nil, "Back free in combat")
+    equal(binding("PADDDOWN"), "AstraPadNavDown", "navigation available immediately")
+    equal(binding(B), "AstraPadNavCancel", "ally can be cleared immediately")
+    trigger(RT, true, "R")
+    slots(8, "R")
+    action(B, "spell", 20, "party1")
+    trigger(RT, false, "none")
+    setCombat(false)
+    equal(binding("ESCAPE"), nil, "menu does not reclaim keys after combat")
+    equal(nav.pick(), "party1", "combat interruption preserves ally")
+    print("PASS: mover cancellation, route reset and immediate combat recovery from options")
+    options.toggle(1)
+    click(B, false)
+    modal()
+    click(B, true)
+    modal()
+    click(B, false)
+    equal(options.open, false, "B closes only on a matched release")
+    equal(nav.pick(), "party1", "closing the menu keeps the selected ally")
+    print("PASS: no leaked B release or double dismissal after a menu handoff")
+end
+
+-- The native spellbook can stay open after assigning a spell. Use its
+-- binding set to test the modal handoff, including a delayed recommit.
+local spellbook = {name = "Spellbook", bindings = {
+    PAD1 = true, PAD2 = true, PADBACK = true, PADDLEFT = true, PADDRIGHT = true,
+    PADDUP = true, PADDDOWN = true, PADLTRIGGER = true, PADRTRIGGER = true,
+}}
+local function checkSpellbook(label)
+    app.Binds.commit()
+    for key in pairs(spellbook.bindings) do equal(binding(key), nil, label .. " " .. key) end
+end
+stack[1] = spellbook
+checkSpellbook("browsing belongs to spellbook")
+local pickups = 0
+local function pickupSpell(id)
+    pickups = pickups + 1
+    cursor = {"spell", id}
+end
+assert(edit.placeFrom(pickupSpell, {401}, nil, "Test spell"))
+app.Binds.commit()
+equal(binding(B), "AstraPadEditCancel", "editor owns B after handoff")
+equal(binding("PADBACK"), "AstraPadEditKey", "editor owns Back after handoff")
+trigger(LT, true, "L")
+click("PAD1", true)
+trigger(LT, false, "none")
+assert(edit.dialog, "An occupied spellbook destination needs confirmation")
+app.Binds.commit()
+for key, name in pairs({
+    PAD1 = "Confirm", PAD2 = "Cancel", PADBACK = "Key", PADDLEFT = "Left", PADDRIGHT = "Right",
+}) do
+    equal(binding(key), "AstraPadEdit" .. name, "spellbook dialog owns " .. key)
+end
+click(B, true)
+equal(actions[to][2], 200, "cancel keeps existing action")
+equal(pickups, 0, "cancel does not pick up a spell")
+equal(edit.active, true, "can choose another destination after cancel")
+trigger(LT, true, "L")
+click("PAD1", true)
+trigger(LT, false, "none")
+click("PADDLEFT", true)
+click("PAD1", true)
+equal(pickups, 1, "one explicit spellbook assignment")
+equal(actions[to][2], 401, "confirmed replacement in selected slot")
+equal(GetCursorInfo(), nil, "replacement leaves an empty cursor")
+equal(edit.active, false, "placement exits editor")
+checkSpellbook("spellbook owns controls after placement")
+assert(edit.placeFrom(pickupSpell, {402}, nil, "Cancelled spell"))
+click("PADBACK", true)
+equal(edit.active, false, "Back cancels native assignment")
+equal(pickups, 1, "Back leaves the spell alone")
+checkSpellbook("spellbook owns controls after cancellation")
+stack[1] = nil
+app.Binds.commit()
+equal(binding(B), "AstraPadNavCancel", "closing spellbook restores party cancel")
+equal(nav.pick(), "party1", "editing preserves selected ally")
+print("PASS: spellbook browsing, editor handoff, replacement dialog, cancel and return")
+
+-- Y opens the slot editor directly, without X's pending spell assignment.
+-- Leave the native footer bindings on the stack throughout the edit.
+do
+    local visible, suspended = true, false
+    local footer = {isShown = true}
+    local onHide
+    local page = {IsVisible = function() return visible end, HookScript = function(_, event, callback)
+        assert(event == "OnHide" and not onHide, "only watch the book once")
+        onHide = callback
+    end}
+    PlayerSpellsFrame = {
+        SpellBookFrame = page, spellsFrameFooter = footer,
+        IsVisible = function() return true end,
+    }
+    local controls = {
+        focusedFrame = PlayerSpellsFrame, shownFrames = {PlayerSpellsFrame},
+        IsFrameSuspended = function() return suspended end,
+    }
+    GamepadMode = {FrameControlsManager = controls}
+    GAMEPAD_FACE_TOP = "PAD4"
+    spellbook.bindings.PAD4 = true
+    stack[1] = {name = "SpellsFrameFooter", bindings = spellbook.bindings}
+    app.Binds.commit()
+    options.toggle(2)
+    app.Binds.commit()
+    equal(binding("PAD4"), "AstraPadOption_default", "options retain Y over focused book")
+    click(B, true)
+    equal(binding("PAD4"), "AstraPadOption_default", "closing press still belongs to AstraPad")
+    click(B, false)
+    equal(binding("PAD4"), "AstraPadBookEdit", "closing options returns Y to book")
+    click("PAD4", true)
+    equal(edit.active, true, "bare spellbook Y opens editor")
+    equal(edit.outside, nil, "Y does not assign a spell")
+    local function selectSource()
+        trigger(LT, true, "L")
+        click("PAD4", true)
+        trigger(LT, false, "none")
+        equal(edit.source, from, "LT + Y selects the crossbar slot")
+    end
+    selectSource()
+    click(B, true)
+    equal(edit.source, nil, "B clears the selected source")
+    equal(edit.active, true, "B with a source keeps the editor open")
+    equal(actions[from][2], 100, "cancel leaves source untouched")
+    selectSource()
+    trigger(LT, true, "L")
+    click("PAD1", true)
+    trigger(LT, false, "none")
+    equal(actions[from][2], 401, "spellbook edit swaps source")
+    equal(actions[to][2], 100, "spellbook edit swaps destination")
+    equal(GetCursorInfo(), nil, "spellbook edit clears cursor")
+    click(B, true)
+    equal(edit.active, false, "B without a source exits to spellbook")
+    click("PAD4", true)
+    equal(edit.active, true, "bare Y reopens editor")
+    click(B, true)
+    equal(edit.active, false, "B exits repeated edit")
+    equal(nav.pick(), "party1", "spellbook B preserves selected ally")
+    click("PAD4", true)
+    selectSource()
+    visible = false
+    onHide()
+    equal(edit.active, false, "closing the book cancels the editor")
+    equal(edit.source, nil, "closing the book clears source")
+    equal(actions[from][2], 401, "no swap on close")
+    visible = true
+
+    controls.focusedFrame = menu
+    stack[2] = {name = "Bags", bindings = {PAD4 = true}}
+    app.Binds.commit()
+    equal(binding("PAD4"), nil, "other focused menu keeps Y")
+    controls.focusedFrame, stack[2] = PlayerSpellsFrame, nil
+    visible = false
+    app.Binds.commit()
+    equal(binding("PAD4"), nil, "hidden spellbook leaves Y alone")
+    visible, footer.isShown = true, false
+    app.Binds.commit()
+    equal(binding("PAD4"), nil, "hidden footer leaves Y alone")
+    footer.isShown, suspended = true, true
+    app.Binds.commit()
+    equal(binding("PAD4"), nil, "suspended book leaves Y alone")
+    suspended = false
+    app.Binds.commit()
+    assert(binding("PAD4"), "focused spellbook restores Y before combat")
+    setCombat(true)
+    equal(binding("PAD4"), nil, "combat releases spellbook Y")
+    setCombat(false)
+    assert(binding("PAD4"), "spellbook Y returns after combat")
+    GamepadMode, PlayerSpellsFrame, GAMEPAD_FACE_TOP, stack[1] = nil, nil, nil, nil
+    spellbook.bindings.PAD4 = nil
+    app.Binds.commit()
+    equal(binding("PAD4"), nil, "closing spellbook releases Y")
+end
+print("PASS: spellbook Y edits slots, B cancels or exits, focus and combat release Y")
+
+-- Simulate WoW changing the roster condition with a trigger held.
+setCombat(true)
+equal(edit.start(), false, "editor locked during combat")
+for i = 1, 5 do state(header, "xivtick", "idle") end
+trigger(LT, true, "L")
+units.party2 = nil
+state(nav.header, "astraroster", "one")
+equal(nav.pick(), nil, "group size changed")
+slots(8, "L")
+action(B, "spell", 20, nil)
+trigger(LT, false, "none")
+click("PADDDOWN", true)
+click("PADDDOWN", true)
+equal(nav.pick(), "party1", "party member before raid")
+
+-- A native shortcut runs if the override is missing. In the absence of a
+-- party, both vertical directions must instead consume the click harmlessly.
+local food = CreateFrame("Button", "NativeFood")
+food:SetScript("OnClick", function() error("Bare D-pad activated native food") end)
+local function checkBareDpad(label)
+    for _, key in ipairs({"PADDUP", "PADDDOWN"}) do
+        local _, executed = click(key, true, food:GetName())
+        equal(executed, false, label .. " consumes " .. key)
+        equal(nav.pick(), nil, label .. " no party selection")
+        equal(nav.pickSample(), nil, label .. " no sample selection")
+        equal(binding(B), nil, label .. " no cancel binding")
+    end
+    for key, command in pairs({PADDLEFT = "/targetenemy 1", PADDRIGHT = "/targetenemy"}) do
+        local _, executed = click(key, true)
+        equal(executed, true, label .. " executes " .. key)
+        local button = _G[binding(key)]
+        equal(button:GetAttribute("type"), "macro", label .. " enemy targeting")
+        equal(button:GetAttribute("macrotext"), app.Keybinds.cycle(command), label .. " " .. key)
+    end
+end
+units.raid1 = true
+state(nav.header, "astraroster", "raid")
+equal(nav.pick(), nil, "raid clears selection")
+equal(binding(B), nil, "raid clears cancel")
+checkBareDpad("raid")
+trigger(RT, true, "R")
+action("PADDUP", "spell", 10, nil)
+action("PADDDOWN", "spell", 20, nil)
+trigger(RT, false, "none")
+checkBareDpad("raid after RT")
+units.raid1, units.party1 = nil, nil
+state(nav.header, "astraroster", "solo")
+checkBareDpad("solo in combat")
+setCombat(false)
+checkBareDpad("solo out of combat")
+options.toggle(3)
+equal(app.PartyList.testing, true, "solo party options start preview")
+click("PADBACK", true)
+equal(app.PartyList.testing, false, "closing solo options ends their preview")
+checkBareDpad("solo after options")
+stack[1] = menu
+app.Binds.commit()
+for key in pairs(menu.bindings) do equal(binding(key), nil, "solo window owns " .. key) end
+stack[1] = nil
+app.Binds.commit()
+checkBareDpad("solo after closing bags")
+trigger(LT, true, "L")
+action("PADDUP", "spell", 10, nil)
+action("PADDDOWN", "spell", 20, nil)
+trigger(LT, false, "none")
+checkBareDpad("solo after LT")
+state(nav.header, "astraroster", nil)
+checkBareDpad("pending roster")
+print("PASS: bare up/down block native shortcuts outside parties, menus and triggers still work")
+units.party1, units.party2 = true, true
+state(nav.header, "astraroster", "two")
+fire("GROUP_ROSTER_UPDATE")
+click("PADDDOWN", true)
+equal(nav.pick(), "player", "party navigation restored")
+print("PASS: roster changes with trigger held, raid and solo transitions")
+
+-- A harmless roster event should preserve the selection. Replacing a
+-- player at the same slot must drop it as soon as the roster can be read.
+click("PADDDOWN", true)
+fire("GROUP_ROSTER_UPDATE")
+equal(nav.pick(), "party1", "same roster")
+guid.party1 = "other-person"
+fire("GROUP_ROSTER_UPDATE")
+equal(nav.pick(), nil, "same-size roster change")
+equal(binding(B), nil, "replacement releases bare B")
+
+-- Preview data may be highlighted but should never redirect a real spell.
+equal(app.setting("navConfirm"),false,"A confirmation starts disabled")
+app.store("navConfirm", true)
+app.Party.samples = {}
+for i, unit in ipairs(app.PartyList.UNITS) do
+    app.Party.samples[i] = {frame = unit, unit = i == 1 and unit or nil, sample = i > 1 and i or nil}
+end
+nav.refresh()
+click("PADDDOWN", true)
+equal(binding("PAD1"), nil, "preview self cannot claim A")
+click("PADDDOWN", true)
+equal(nav.pickSample(), 2, "sample selection")
+equal(app.Party.marks.party1.soft.shown, true, "sample highlight")
+equal(binding("PAD1"), nil, "preview sample cannot claim A")
+held[buttons.PADLSHOULDER+1] = true
+for _, key in ipairs({"PADDUP","PADDDOWN","PADDLEFT","PADDRIGHT"}) do
+    local _, executed = click(key, true)
+    equal(executed, false, "no hard targeting in preview")
+    equal(nav.pickSample(), 2, "preview pick preserved")
+end
+held[buttons.PADLSHOULDER+1] = false
+trigger(LT, true, "L")
+action(B, "spell", 20, nil)
+trigger(LT, false, "none")
+state(nav.header, "astraroster", "solo")
+equal(nav.pickSample(), nil, "sample selection cleared")
+print("PASS: same-size roster replacement outside combat and safe sample selection")
+
+-- Emulated modifier keys need to reach the same buttons as plain key presses.
+app.Party.samples = nil
+nav.refresh()
+local modifiers = {GamePadEmulateAlt = LT, GamePadEmulateShift = RT}
+function GetCVar(key) return modifiers[key] or "NONE" end
+do
+    local lb, A = "PADLSHOULDER", "PAD1"
+    local function shoulder(pressed) held[buttons[lb]+1] = pressed end
+    local same, parse = UnitIsUnit, SecureCmdOptionParse
+    local current, previous = "enemy", "other"
+    function UnitIsUnit(a,b) return a == (b == "target" and current or b) end
+    function SecureCmdOptionParse(text)
+        if text == "[@target,help] 1; 0" then return UnitExists(current) and "1" or "0" end
+        return parse(text)
+    end
+    local function target(unit)
+        if current ~= unit then previous,current = current,unit end
+        fire("PLAYER_TARGET_CHANGED")
+    end
+    local function hard(key, expected)
+        local button = _G[assert(binding(key))]
+        local unit, fired = click(key, true)
+        equal(fired, true, key .. " should fire")
+        if key == "PADDLEFT" then
+            equal(button:GetAttribute("type"), "macro", "previous uses WoW history")
+            equal(button:GetAttribute("macrotext"), "/targetlasttarget", "previous command")
+            equal(unit, nil, "previous cannot retain an ally")
+            unit = previous
+        else
+            equal(button:GetAttribute("type"), "target", "hard target action")
+            equal(button:GetAttribute("macrotext"), nil, "no stale enemy macro")
+        end
+        equal(unit, expected, key .. " hard destination")
+        target(unit)
+        equal(nav.pick(), nil, "hard target clears soft pick")
+        equal(binding(A), nil, "jump released")
+        equal(binding(B), nil, "cancel released")
+    end
+    local function idle(key)
+        local _, fired = click(key,true)
+        equal(fired, false, key .. " cannot hard target here")
+        local button = _G[binding(key)]
+        equal(button:GetAttribute("unit"), nil, "no stale unit")
+        equal(button:GetAttribute("type"), nil, "no stale hard action")
+    end
+    equal(binding(A), nil, "A jumps without a pick")
+    equal(binding(lb), nil, "LB is still native")
+    shoulder(true)
+    idle("PADDRIGHT")
+    hard("PADDLEFT","other")
+    hard("PADDLEFT","enemy")
+    hard("PADDUP","party2")
+    hard("PADDDOWN","player")
+    target("party1")
+    hard("PADDDOWN","party2")
+    target("enemy")
+    app.PartyList.order = {3,2,1,4,5}
+    nav.syncOrder()
+    setCombat(true)
+    hard("PADDDOWN","party2")
+    hard("PADDDOWN","party1")
+    hard("PADDDOWN","player")
+    hard("PADDDOWN","party2")
+    hard("PADDUP","player")
+    hard("PADDLEFT","party2")
+    hard("PADDUP","player")
+    target("enemy")
+    hard("PADDDOWN","party2")
+    units.party1 = nil
+    hard("PADDDOWN","player")
+    units.party1 = true
+    shoulder(false)
+    target("enemy")
+    click("PADDDOWN",true)
+    equal(binding(A),"AstraPadNavConfirm","optional party confirm")
+    click(B,true)
+    equal(binding(A),nil,"cancel releases A")
+    click("PADDDOWN",true)
+    shoulder(true)
+    hard("PADDRIGHT","party2")
+    idle("PADDRIGHT")
+    hard("PADDLEFT","enemy")
+    shoulder(false)
+    click("PADDDOWN",true)
+    click("PADDDOWN",true)
+    hard(A,"party1")
+    click("PADDDOWN",true)
+    shoulder(true)
+    hard(A,"player")
+    shoulder(false)
+    click("PADDDOWN",true)
+    units.party2 = nil
+    local _, executed = click(A,true)
+    equal(executed,false,"departed ally not targeted")
+    equal(binding(A),nil,"invalid pick releases A")
+    equal(binding(B),nil,"invalid pick releases B")
+    units.party2 = true
+    for _, mode in ipairs({"solo","raid"}) do
+        state(nav.header,"astraroster",mode)
+        shoulder(true)
+        for _,k in ipairs({"PADDUP","PADDDOWN","PADDLEFT","PADDRIGHT"}) do idle(k) end
+        shoulder(false)
+    end
+    state(nav.header,"astraroster","two")
+    setCombat(false)
+    app.PartyList.order = nil
+    nav.syncOrder()
+    target("enemy")
+    app.store("partyGrow","up")
+    nav.refresh()
+    shoulder(true)
+    hard("PADDDOWN","party2")
+    hard("PADDUP","player")
+    shoulder(false)
+    app.store("partyGrow",nil)
+    nav.refresh()
+    print("PASS: live hard targets, sorted and reversed party cycling, self, previous, promotion and invalid picks")
+
+    click("PADDDOWN",true)
+    click("PADDDOWN",true)
+    equal(binding(A),"AstraPadNavConfirm","A confirms this pick")
+    local confirm
+    for _, row in ipairs(options.pages[3]) do
+        if row.key == "navConfirm" then confirm = row end
+    end
+    options.setValue(assert(confirm),false)
+    equal(binding(A),nil,"disabled A jumps")
+    equal(nav.pick(),"party1","toggling confirm preserves pick")
+    options.setValue(confirm,true)
+    equal(binding(A),"AstraPadNavConfirm","enabling A preserves pick")
+    app.store("xhbWX8",false)
+    assert(bar.refresh())
+    trigger(LT,true,"L")
+    trigger(LT,false,"none")
+    trigger(LT,true,"WXL")
+    click("PADDUP",true)
+    equal(nav.pick(),"player","four-slot double tap can select with arrows")
+    action(A,"spell",20,"player")
+    action(B,"spell",20,"player")
+    trigger(LT,false,"none")
+    equal(binding(A),"AstraPadNavConfirm","double tap releases A")
+    click("PADDDOWN",true)
+    app.store("xhbWX8",nil)
+    modifiers.GamePadEmulateCtrl = lb
+    assert(bar.refresh())
+    equal(binding("CTRL-PAD1"),nil,"modified A stays with the game")
+    equal(binding("CTRL-PADDUP"),"AstraPadNavUp","emulated shoulder arrow")
+    stack[1] = {name="Test", bindings={PAD1=true, PADDUP=true}}
+    app.Binds.commit()
+    equal(binding(A),nil,"window owns A")
+    equal(binding("CTRL-PADDUP"),nil,"window owns modified arrow")
+    stack[1] = nil
+    app.Binds.commit()
+    options.toggle(3)
+    assert(binding(A):match("^AstraPadOption_"))
+    assert(binding("CTRL-PADDUP"):match("^AstraPadOption_"))
+    click("PADBACK", true)
+    equal(binding(A),"AstraPadNavConfirm","confirm restored after options")
+    setCombat(true)
+    shoulder(true)
+    held[buttons[RB]+1] = true
+    trigger("CTRL-"..RB,true,"PICK")
+    equal(binding("CTRL-PADDUP"),"GameQuests","LB first: shortcuts beat targeting")
+    held[buttons[RB]+1] = false
+    trigger("CTRL-"..RB,false,"none")
+    shoulder(false)
+    trigger(RB,true,"PICK")
+    trigger(lb,true,"PICK")
+    equal(binding("CTRL-PADDUP"),"GameQuests","RB first: shortcuts beat targeting")
+    trigger(lb,false,"PICK")
+    trigger(RB,false,"none")
+    shoulder(true)
+    trigger(LT,true,"L")
+    action("ALT-CTRL-PADDUP","spell",20,"party1")
+    action("ALT-CTRL-PAD1","spell",10,nil)
+    trigger(LT,false,"none")
+    shoulder(false)
+    trigger(RT,true,"R")
+    shoulder(true)
+    action("CTRL-SHIFT-PADDDOWN","spell",20,"party1")
+    trigger(RT,false,"none")
+    equal(nav.pick(),"party1","shortcuts and actions preserve the ally")
+    hard("CTRL-PADDRIGHT","party1")
+    shoulder(false)
+    setCombat(false)
+    modifiers.GamePadEmulateCtrl = nil
+    options.setValue(confirm,false)
+    equal(binding("CTRL-PADDUP"),nil,"removed modifier releases arrow")
+    target("enemy")
+    UnitIsUnit, SecureCmdOptionParse = same, parse
+    for _=1,5 do state(header,"xivtick","idle") end
+    print("PASS: optional A, native LB+A, modifier priority, both shoulder orders, triggers and windows")
+end
+assert(bar.refresh())
+click("PADDDOWN", true)
+click("PADDDOWN", true)
+trigger(RB, true, "PICK")
+trigger("PADLSHOULDER", true, "PICK")
+for _, prefix in ipairs({"", "ALT-", "SHIFT-", "ALT-SHIFT-"}) do
+    equal(binding(prefix.."PAD3"), "TOGGLEQUESTLOG", "quest map with "..prefix)
+end
+trigger("PADLSHOULDER", false, "PICK")
+trigger(RB, false, "none")
+print("PASS: shoulder quest map uses the compact quest log command with emulated modifiers")
+trigger(LT, true, "L")
+state(header, "xivmods", "L")
+action("ALT-PAD2", "spell", 20, "party1")
+trigger(RT, true, "LR")
+state(header, "xivmods", "LR")
+action("ALT-SHIFT-PAD2", "spell", 20, "party1")
+trigger(LT, false, "R")
+state(header, "xivmods", "R")
+action("SHIFT-PAD2", "spell", 20, "party1")
+trigger(RT, false, "none")
+state(header, "xivmods", "none")
+print("PASS: modifier-prefixed controller bindings")
+
+-- Enter combat while editing. A held input must go back to normal actions.
+trigger(RT, true, "R")
+click("PADBACK", true)
+equal(binding(B), "AstraPadEdit7", "trigger+B while editing")
+setCombat(true)
+equal(edit.active, false, "fight stops editing")
+equal(binding(B), "AstraPadPress7", "trigger+B after pull")
+action(B, "spell", 20, "party1")
+trigger(RT, false, "none")
+equal(binding(B), "AstraPadNavCancel", "B returned to party during combat")
+equal(binding("PADDDOWN"), "AstraPadNavDown", "D-pad returned to party during combat")
+equal(binding("ESCAPE"), nil, "no editor override on Escape during combat")
+equal(binding("PADBACK"), nil, "no editor override on Back during combat")
+click("PADDDOWN", true)
+equal(nav.pick(), "party2", "switching allies after interrupted edit")
+click(B, true)
+equal(nav.pick(), nil, "cancel after interrupted edit")
+click("PADDUP", true)
+setCombat(false)
+equal(binding(B), "AstraPadNavCancel", "party cancel restored after fight")
+print("PASS: combat interrupting an edit")
+
+-- A swallowed LT release can precede the last emulated modifier update.
+-- The final secure tick still sees Alt. The addon must wait for combat
+-- lockdown to end before it can request a second strict button check.
+do
+    local clock, previousTime = 100, GetTime
+    GetTime = function() return clock end
+    equal(binding("PAD3"), nil, "idle X belongs to WoW")
+    setCombat(true)
+    trigger(LT, true, "L")
+    state(header, "xivmods", "L")
+    held[buttons[LT]+1] = false
+    state(header, "xivtick", "idle")
+    state(header, "xivmods", "none")
+    equal(binding("PAD3"), "AstraPadPress6", "missing release keeps the trigger layer active")
+    bar.watcher:OnUpdate(0.3)
+    clock = 101
+    bar.watcher:OnUpdate(0.3)
+    equal(bar.state().mode, "L", "never request insecure recovery during combat")
+    setCombat(false)
+    clock = 102
+    bar.watcher:OnUpdate(0.3)
+    equal(bar.state().mode, "none", "late trigger release recovers after combat")
+    equal(binding("PAD3"), nil, "X returns to the game after recovery")
+    GetTime = previousTime
+    print("PASS: late trigger modifier after a lost release yields X back to WoW once combat ends")
+end
+
+-- Device events must update the protected copies of the physical indices,
+-- even if the player pinned their glyph style to a different controller.
+do
+    local lb, oldHints = "PADLSHOULDER", app.setting("buttonHints")
+    app.store("buttonHints", "shapes")
+    local writes, indices = 0, 0
+    function header:SetAttribute(key, value)
+        writes = writes+1
+        if key:match("^xiv%-%w+%-index$") then
+            assert(not combat, "protected controller mapping changed during combat")
+            indices = indices+1
+        end
+        Frame.SetAttribute(self,key,value)
+    end
+    local previousSerial = serial
+    fire("GAME_PAD_CONNECTED")
+    equal(writes,0,"unchanged reconnect skips secure writes")
+    equal(serial,previousSerial,"unchanged reconnect keeps bindings")
+    buttons[LT],buttons[RT] = 1,0
+    fire("GAME_PAD_ACTIVE_CHANGED")
+    equal(writes,2,"only swapped triggers updated")
+    equal(header:GetAttribute("xiv-lt-index"),2,"LT follows active device")
+    equal(header:GetAttribute("xiv-rt-index"),1,"RT follows active device")
+    trigger(LT,true,"L")
+    trigger(RT,true,"LR")
+    trigger(LT,false,"R")
+    trigger(RT,false,"none")
+    buttons[RB],buttons[lb] = 3,2
+    fire("GAME_PAD_CONFIGS_CHANGED")
+    equal(indices,4,"only swapped shoulders updated")
+    trigger(RB,true,"PICK")
+    equal(bar.state().layer,false,"right shoulder only")
+    trigger(lb,true,"PICK")
+    equal(bar.state().layer,true,"both remapped shoulders")
+    trigger(lb,false,"PICK")
+    trigger(RB,false,"none")
+    buttons[lb] = nil
+    fire("GAME_PAD_DISCONNECTED")
+    equal(header:GetAttribute("xiv-l1-index"),0,"missing shoulder drops old index")
+    buttons[lb] = 2
+    fire("GAME_PAD_CONNECTED")
+    equal(header:GetAttribute("xiv-l1-index"),3,"shoulder reconnected")
+    print("PASS: unchanged reconnect 0 secure writes, swapped triggers 2, swapped shoulders 2 with fixed labels")
+
+    indices = 0
+    setCombat(true)
+    buttons[LT],buttons[RT] = 5,6
+    fire("GAME_PAD_ACTIVE_CHANGED")
+    buttons[RB],buttons[lb] = 2,3
+    fire("GAME_PAD_CONFIGS_CHANGED")
+    equal(app.Pad.index(LT),6,"watcher may see an intermediate index")
+    buttons[LT],buttons[RT] = 0,1
+    equal(header:GetAttribute("xiv-lt-index"),2,"preserve protected values during combat")
+    equal(indices,0,"no combat writes")
+    setCombat(false)
+    equal(indices,4,"latest device mapping applied once")
+    equal(header:GetAttribute("xiv-lt-index"),1,"latest LT index")
+    equal(header:GetAttribute("xiv-rt-index"),2,"latest RT index")
+    equal(header:GetAttribute("xiv-r1-index"),3,"latest R1 index")
+    equal(header:GetAttribute("xiv-l1-index"),4,"latest L1 index")
+    trigger(RT,true,"R")
+    trigger(LT,true,"RL")
+    trigger(LT,false,"R")
+    trigger(RT,false,"none")
+    header.SetAttribute = nil
+    app.store("buttonHints", oldHints)
+    print("PASS: controller changes during combat defer all four protected indices and use the final mapping")
+end
+
+do
+    local originalAfter, originalActions, originalHas = C_Timer.After, actions, HasAction
+    local pending, checks, writes = nil, 0, 0
+    actions = {}
+    C_Timer.After = function(delay, fn)
+        assert(delay==0 and not pending, "expected just one next-frame scan")
+        pending = fn
+    end
+    local function flush()
+        local fn = assert(pending, "no scan queued")
+        pending = nil
+        fn()
+    end
+    function HasAction(slot)
+        assert(not combat, "cycle scanned in combat")
+        checks = checks+1
+        return originalHas(slot)
+    end
+    function header:SetAttribute(key, value)
+        if key:match("^xiv%-cycle%-") then
+            assert(not combat, "cycle updated in combat")
+            writes = writes+1
+        end
+        Frame.SetAttribute(self,key,value)
+    end
+    local function burst()
+        for i=1,10 do fire("ACTIONBAR_SLOT_CHANGED") end
+    end
+    burst()
+    equal(checks,0,"slot changes wait until next frame")
+    flush()
+    equal(checks,128,"one full empty-layout scan")
+    equal(header:GetAttribute("xiv-cycle-all-n"),0,"empty cycle")
+    writes = 0
+    burst()
+    flush()
+    equal(writes,0,"unchanged empty cycle skips secure writes")
+    print("PASS: ten slot changes cost 128 action checks in one scan, unchanged cycles write 0 attributes")
+
+    local first, last = bar.slotFor(1,"L",1), bar.slotFor(8,"R",8)
+    burst()
+    actions[first],actions[last] = {"spell",10},{"spell",20}
+    flush()
+    equal(header:GetAttribute("xiv-cycle-all-2"),8,"reads final slot contents")
+    burst()
+    setCombat(true)
+    checks,writes = 0,0
+    actions[first] = nil
+    flush()
+    burst()
+    equal(pending,nil,"no timer scheduled during lockdown")
+    equal(checks,0,"lockdown overtook queued scan")
+    equal(writes,0,"lockdown blocks cycle writes")
+    setCombat(false)
+    equal(checks,128,"only one catch-up scan")
+    equal(header:GetAttribute("xiv-cycle-all-1"),8,"remaining set moves up")
+    equal(header:GetAttribute("xiv-cycle-all-2"),nil,"removed stale second set")
+    equal(header:GetAttribute("xiv-cycle-drawn-n"),0,"drawn list cleared")
+    equal(header:GetAttribute("xiv-cycle-sheathed-1"),8,"sheathed list refreshed")
+
+    setCombat(true)
+    checks = 0
+    actions[last] = nil
+    burst()
+    equal(pending,nil,"combat-only edits need no timer")
+    setCombat(false)
+    equal(checks,128,"combat-only edits are retained until combat ends")
+    equal(header:GetAttribute("xiv-cycle-all-n"),0,"last set removed")
+    actions[last] = {"spell",20}
+    burst()
+    checks = 0
+    assert(bar.refresh())
+    flush()
+    equal(checks,128,"full refresh satisfies pending work")
+    equal(header:GetAttribute("xiv-cycle-all-1"),8,"full refresh uses final action contents")
+    C_Timer.After,actions,HasAction = originalAfter,originalActions,originalHas
+    header.SetAttribute = nil
+    assert(bar.configureCycle())
+    print("PASS: queued edits survive combat, stale set entries clear, full refresh avoids a second scan")
+end
+
+do
+    local logged, reads, snapshots = app.setting("eventLog"), 0, 0
+    local originalHeld, originalBinding = app.Log.held, GetBindingAction
+    app.Log.held = function()
+        snapshots = snapshots+1
+        return originalHeld()
+    end
+    function GetBindingAction(...)
+        reads = reads+1
+        return originalBinding(...)
+    end
+    app.Log.open()
+    local function pressAndWatch()
+        trigger(LT,true,"L")
+        click("PAD3",true)
+        click("PAD3",false)
+        bar.watcher:OnUpdate(0.3)
+        trigger(LT,false,"none")
+    end
+    app.store("eventLog",false)
+    pressAndWatch()
+    equal(snapshots,0,"no debug snapshots for triggers, actions or watcher")
+    equal(reads,0,"no lost-key scan with logging off")
+    app.store("eventLog",true)
+    pressAndWatch()
+    assert(snapshots>0 and app.Log.store.head>0,"logging is live after enabling it")
+    equal(reads,8,"debug watcher scans all eight keys")
+    app.store("eventLog",logged)
+    app.Log.held, GetBindingAction = originalHeld, originalBinding
+    print("PASS: logging off skips all debug snapshots and binding reads, logging on restores 8 watcher reads")
+end

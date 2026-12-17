@@ -1,0 +1,41 @@
+## Interface: 16001, 16002, 16003, 16100, 16101, 16200
+## Title: |cff53f9daAstraPad|r
+## IconTexture: Interface\AddOns\AstraPad\Icon
+## AddonCompartmentFunc: AstraPad_OnAddonCompartmentClick
+## Notes: Controller hotbar, eight sets and persistent party targeting. Type /apad for layout, appearance and trigger settings.
+## Author: Raanham, based on XIV Forever by waldnercharles
+## Version: 0.5.1
+## X-License: MIT
+## Category: Action Bars
+## OptionalDeps: EllesmereUI, EllesmereUIBlizzardSkin
+## SavedVariablesPerCharacter: AstraPadDB, AstraPadCharDB
+
+Core.lua
+Log.lua
+Media.lua
+Theme.lua
+Appearance.lua
+JobIcons.lua
+GlowText.lua
+Layout.lua
+Party.lua
+PartyWidgets.lua
+PartyList.lua
+Actions.lua
+Controls.lua
+Pad.lua
+Binds.lua
+Keybinds.lua
+Crossbar.lua
+CrossbarView.lua
+PartyNav.lua
+CrossbarEdit.lua
+Shortcuts.lua
+Options.lua
+Compass.lua
+OptionsView.lua
+Integration.lua
+Radial.lua
+Minimap.lua
+Guide.lua
+Commands.lua
