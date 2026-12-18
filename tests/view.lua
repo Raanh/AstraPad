@@ -37,6 +37,9 @@ function Frame:SetHideCountdownNumbers(x) self.numbers = not x end
 function Frame:SetColorTexture(r,g,b,a) assert(r and g and b) self.color = {r,g,b,a} end
 Frame.SetTextColor = Frame.SetColorTexture
 function Frame:SetTexture(t) self.tex = t end
+function Frame:SetVertexColor(...) self.vertex = {...} end
+function Frame:SetSnapToPixelGrid(snap) self.snap = snap end
+function Frame:SetTexelSnappingBias(bias) self.bias = bias end
 function Frame:SetTexCoord(...) self.uv = {...} end
 function Frame:SetAtlas(atlas) self.atlas = atlas end
 function Frame:SetSwipeTexture(v) self.swipe = v end
@@ -340,11 +343,30 @@ local function checkSkin(key)
     assert(view.geo.skinKey == key)
     for _, slot in ipairs(view.slots) do
         local skin = slot.skin
+        local native = key ~= "ellesmere"
+        assert(skin.rim.shown == not native and skin.edge.shown == not native,
+            "Extra square border under " .. key)
+        if native then
+            assert(slot.icon.points[1][1] == "ALL" and slot.icon.points[1][2] == slot, "Inset behind stock art")
+            assert(skin.ring.snap == false and skin.ring.bias == 0)
+            assert(skin.fill.color[1] == 0 and skin.fill.color[4] == 0.5)
+            if slot:IsVisible() then
+                assert(skin.ringGlow.shown == (slot.edgeState ~= "idle"), "Wrong stock highlight")
+                assert(skin.ringGlow.points[1][2] == skin.ring, "Stock highlight shifted off its frame")
+            end
+        else
+            assert(not (skin.ringGlow and skin.ringGlow.shown))
+            assert(slot.icon.points[1][4] > 0, "Flat button lost its inset")
+        end
+        assert(skin.fill.mask == slot.icon.mask and skin.hover.mask == slot.icon.mask, "Corner mask mismatch")
         if key == "classic" then
             assert(skin.ring.shown and not slot.icon.mask)
             assert(skin.ring.tex == (slot.filled and "Interface\\Buttons\\UI-Quickslot2" or "Interface\\Buttons\\UI-Quickslot"))
         elseif key == "blizzard" or key == "forever" then
             assert(skin.ring.shown and skin.ring.atlas == "UI-HUD-ActionBar-IconFrame")
+            assert(skin.ring.points[1][1] == "TOPLEFT" and skin.ring.points[1][2] == slot)
+            assert(skin.ring.width == view.SIZE * 46 / 45 and skin.ring.height == view.SIZE)
+            assert(skin.roundMask.points[1][1] == "CENTER")
             assert(skin.roundMask and slot.icon.mask == skin.roundMask, "Stock mask lost on theme switch")
         else
             assert(not slot.icon.mask and not (skin.ring and skin.ring.shown))
@@ -356,6 +378,7 @@ local function checkSkin(key)
     assert(p.text.font == STANDARD_TEXT_FONT and p.glyph.text.font == STANDARD_TEXT_FONT)
     for _, part in pairs(w.band) do assert(not part.shown, "Starlight band visible on " .. key) end
     assert(not w.gloss.shown and w.icon.mask ~= w.iconMask)
+    assert(w.iconEdge.shown == (not edit.dialog and key == "ellesmere"), "Extra editor border")
     if edit.dialog then
         assert(not w.surface.shown and not w.title.shown and not w.foot.shown)
         assert(not (w.skin.ring and w.skin.ring.shown), "Preview ring visible behind dialog")
@@ -383,6 +406,65 @@ end
 
 local keys = {"ellesmere", "forever", "blizzard", "classic", "ellesmere"}
 for _, key in ipairs(keys) do checkSkin(key) end
+print("PASS: native icons, empty backgrounds, highlights and editor previews share a single frame")
+do
+    -- The retail sheet is applied with custom UVs and no return value.
+    EllesmereUI.StockAtlas = function(region)
+        region:SetTexture("retail")
+        region:SetTexCoord(0.1, 0.3, 0.2, 0.4)
+    end
+    local oldScale = UIParent.scale
+    UIParent:SetScale(0.64)
+    look = "blizzard"
+    theme.refresh()
+    local states = {}
+    for _, slot in ipairs(view.slots) do
+        local skin = slot.skin
+        assert(skin.ring.tex == "retail" and skin.ringGlow.tex == "retail")
+        assert(skin.ring.uv[1] == 0.1 and skin.ringGlow.uv[1] == 0.1)
+        assert(skin.badge.points[1][4] < 0 and skin.badge.points[1][5] > 0)
+        if slot:IsVisible() then
+            states[slot.edgeState] = true
+            local glow = skin.ringGlow
+            if slot.edgeState == "idle" then
+                assert(not glow.shown)
+            else
+                local rgb = ({held = {theme.accent()}, current = {1,1,1}, proc = {1,0.75,0.12}})[slot.edgeState]
+                assert(glow.shown and glow.vertex[1] == rgb[1] and glow.vertex[2] == rgb[2] and glow.vertex[3] == rgb[3])
+            end
+        end
+    end
+    assert(states.held and states.current and states.proc and states.idle)
+    assert(w.skin.ring.tex == "retail" and not w.iconEdge.shown)
+    checkSkin("forever")
+    for _, slot in ipairs(view.slots) do
+        assert(slot.skin.ring.uv[1] == 0 and slot.skin.ringGlow.uv[1] == 0, "Retail crop leaked into Forever")
+    end
+    assert(w.skin.ring.uv[1] == 0)
+    EllesmereUI.StockAtlas = nil
+    UIParent:SetScale(oldScale)
+    checkSkin("ellesmere")
+end
+print("PASS: Blizzard sheet coordinates reset on Forever and active highlights track the ring at fractional scale")
+do
+    local getInfo = C_Texture.GetAtlasInfo
+    for _, missing in ipairs({"UI-HUD-ActionBar-IconFrame", "UI-HUD-ActionBar-IconFrame-Mask"}) do
+        C_Texture.GetAtlasInfo = function(name)
+            if name ~= missing then return getInfo(name) end
+        end
+        look = "forever"
+        theme.refresh()
+        for _, slot in ipairs(view.slots) do
+            local skin = slot.skin
+            assert(not skin.ring.shown and not skin.ringGlow.shown and not slot.icon.mask)
+            assert(skin.rim.shown and skin.edge.shown and not skin.fill.mask, "Missing square fallback")
+        end
+        assert(w.iconEdge.shown and not w.skin.ring.shown and not w.icon.mask)
+        checkSkin("ellesmere")
+    end
+    C_Texture.GetAtlasInfo = getInfo
+end
+print("PASS: unavailable stock frames or masks leave one clean fallback border")
 edit.dialog = {replace = false, choice = 2, action = selected}
 for _, key in ipairs(keys) do
     checkSkin(key)
@@ -455,33 +537,46 @@ for _, layout in ipairs({"line", "cross"}) do
         app.store("style", key == "xiv" and "xiv" or "modern")
         theme.refresh()
         for _, profile in ipairs({
-            {"letters","B","X",288,32,0,64,96}, {"shapes","Circle","Square",256,32,0,64,96},
-            {"nintendo","A","Y",288,0,32,96,64}, {"generic","East","West",288,128,160,192,224},
+            {"letters",288,32,0,64,96}, {"shapes",256,32,0,64,96},
+            {"nintendo",288,0,32,96,64}, {"generic",288,128,160,192,224},
         }) do
             local hints = profile[1]
             app.store("buttonHints", hints)
             chord("PICK", false)
             for i=1,4 do
                 local uv = view.pick.pieces[4+i].uv
-                assert(uv[1]*512==profile[4+i] and uv[3]*512==profile[4], "incorrect glyph for "..hints..i)
+                assert(uv[1]*512==profile[2+i] and uv[3]*512==profile[2], "incorrect glyph for "..hints..i)
                 assert((uv[2]-uv[1])*512==32 and (uv[4]-uv[3])*512==32)
             end
             chord("PICK", true)
-            assert(strip.keys[1].text == profile[2])
-            assert(strip.keys[2].text == profile[3])
-            assert(strip.keys[3].text == "D-pad up" and strip.keys[4].text == "Right stick")
-            for i, action in ipairs({"Bags", "Quest map", "Tracker", "Zoom"}) do
+            assert(view.pick.bg == nil and view.pick.width < 200 and view.pick.height < 95)
+            for i, face in ipairs({7, 6}) do
+                local icon = strip.keys[i]
+                assert(icon.width == 18 and icon.height == 18)
+                for n, value in ipairs(view.pick.pieces[face].uv) do
+                    assert(icon.uv[n] == value, "Incorrect shortcut icon for "..hints)
+                end
+            end
+            assert(#strip.keys == 2 and strip.height == 28 and strip.width < 230)
+            for i, action in ipairs({"Bags", "Quest map"}) do
                 assert(strip.actions[i].text == action)
-                assert(strip.keys[i]:GetStringWidth() < strip.width / 4)
-                assert(strip.actions[i]:GetStringWidth() < strip.width / 4)
+                assert(strip.actions[i]:GetStringWidth() < strip.width / 2)
             end
             assert(strip.points[1][1] == "BOTTOM" and strip.pill.left.shown == (key == "xiv"))
             if key ~= "xiv" then
                 checkPanel(strip)
-                color(strip.keys[1], theme.accent())
             else
                 assert(not strip.astraPanel[1].shown)
             end
+            local shown = app.setting("xhbShowTop")
+            app.store("xhbShowTop", false)
+            chord("PICK", true)
+            assert(strip.points[1][5] == 6 - view.geo.mainTop, "Anchor to the main bar")
+            chord("PICK", false)
+            local anchor = view.pick.points[1]
+            assert(anchor[1] == "BOTTOM" and anchor[2] == view.root and anchor[3] == "TOP")
+            assert(anchor[4] == 0 and anchor[5] == strip.points[1][5], "Match shortcut spacing")
+            app.store("xhbShowTop", shown)
             local total = created
             chord("PICK", false)
             chord("PICK", true)

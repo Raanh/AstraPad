@@ -12,6 +12,8 @@ AstraPad adds a cross hotbar and party frames to WoW Forever. Highlight a teamma
 
 *WoW Forever style with Xross and Face only. Double-tap LT or RT to use the four slots above that side.*
 
+**[0.5.2 UI fixes and changes](CHANGELOG.md)** · Cleaner button borders, a smaller set picker and controller icons for Bags and Quest map.
+
 ## Get started
 
 1. Download the repository with **Code → Download ZIP** and extract it, or clone it with Git. Copy the inner [AstraPad](AstraPad/) folder into `_forever_/Interface/AddOns/`. Check that the file `AddOns/AstraPad/AstraPad.toc` exists.
@@ -105,7 +107,7 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 <details>
 <summary>Show the 17 in-game checks for contributors</summary>
 
-1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 0.5.1 and verify existing trigger routes, scale and positions.
+1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 0.5.2 and verify existing trigger routes, scale and positions.
 2. **Appearance.** Try AstraPad and Starlight with Single line and Xross. Check controller hints, empty and occupied actions, proc glow, cooldown sweep, stack counts and editor prompts. Test a known cooldown. Look for clipped text, blank or solid-color textures and displaced icons. Check the same screens with EllesmereUI enabled.
 3. **Targeting.** Solo, ensure up and down do nothing outside menus. Use `/apad test` to check party selection, names, class and role art, then end the preview. In a real party, keep an enemy targeted through two helpful spells on the same ally, with an attack between them. Confirm B cancels. Check aura edges, casts and debuffs.
 4. **Forms off.** Check that automatic switching starts on. Turn it off in `/apad forms` and record the manual set. Try a learned stance, stealth or a druid form. Use `/apad status` to identify the page. Verify the manual set stays visible. Re-enable the switch for the next test.
@@ -132,6 +134,8 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 16. **Party hard targets.** From an enemy, select a real teammate, press LB + →, release LB and check the actual target and cleared outline. LB + ← should restore the enemy. Use LB + ↑ and ↓ through a sorted group in both directions. Check self-targeting with LB + A. Enable Party → A to confirm target and repeat in combat. Check A jumps after B or confirmation, LT + A casts, and both shoulders still open shortcuts.
 
 17. **Gamepad guide.** Check the upper-left guide against the native legend. Try LB, RB, both shoulders, both triggers in each order, double taps, a soft selection, controller label changes, the spellbook and menus. Check Layout → Gamepad guide in AstraPad, WoW and Off modes. Reload each setting and confirm WoW retains its original preference.
+
+18. **Button frames.** Select Follow EUI and check filled and empty slots in all four EllesmereUI looks. Check the right and bottom edges on both rows and the editor preview. Hold a trigger and check a highlighted spell for a single outline. Switch to Starlight and back to verify masks and controller hints.
 
 To roll back, close the game and restore the backed-up folder and settings. Changes made to WoW action slots persist independently.
 

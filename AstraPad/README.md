@@ -1,4 +1,4 @@
-# AstraPad 0.5.1
+# AstraPad 0.5.2
 
 A standalone controller hotbar for WoW Forever. Keep an enemy targeted, select an ally with the D-pad and cast repeated direct heals on that ally. The main hotbar has eight sets, two configurable double taps and two ordered trigger combinations.
 

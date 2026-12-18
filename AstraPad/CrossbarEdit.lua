@@ -802,7 +802,7 @@ local function styleIcon(window, size, visible)
     local crop = flat and (key == "ellesmere" and 0.08 or 0) or 0.06
     window.icon:SetTexCoord(crop, 1-crop, crop, 1-crop)
     window.icon:SetShown(visible)
-    window.iconEdge:SetShown(visible and flat)
+    window.iconEdge:SetShown(visible and flat and not window.skin.native)
     window.gloss:SetShown(visible and not flat)
 end
 

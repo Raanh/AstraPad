@@ -683,15 +683,23 @@ local function addSquare(slot)
     skin.flash:Hide()
     skin.badge = solid(slot.top, "OVERLAY", 2, 0.025, 0.04, 0.065, 0.9)
     skin.badge:SetSize(16, 16)
-    skin.badge:SetPoint("BOTTOMRIGHT", slot.icon, "BOTTOMRIGHT")
     skin.key = art(slot.top, "OVERLAY", view.CROSS, view.CROSS.dpad[1], 3)
     skin.key:SetSize(14, 14)
     skin.key:SetPoint("CENTER", skin.badge, "CENTER")
     slot.skin = skin
 end
 
--- The native ring changes on an empty Classic slot, independently of the
--- held/current/proc state. Keep the colored edge if the client lacks the art.
+-- Light the same art in place for held/current/proc feedback. A rectangular
+-- accent outside the artwork leaves a second edge at the clipped corners.
+local function ringTexture(parent, level)
+    local region = parent:CreateTexture(nil, "ARTWORK", nil, level)
+    region:SetSnapToPixelGrid(false)
+    region:SetTexelSnappingBias(0)
+    region:Hide()
+    return region
+end
+
+-- Classic uses different ring art when a slot is empty.
 local function quickslot(slot)
     local skin = slot.skin
     local filled = slot.filled and true or false
@@ -699,7 +707,9 @@ local function quickslot(slot)
     skin.classicFilled = filled
     local path = filled and "Interface\\Buttons\\UI-Quickslot2" or "Interface\\Buttons\\UI-Quickslot"
     local ok, loaded = pcall(skin.ring.SetTexture, skin.ring, path)
-    skin.ring:SetShown(ok and loaded ~= false)
+    skin.native = ok and loaded ~= false
+    skin.ring:SetShown(skin.native)
+    if skin.native and skin.ringGlow then skin.ringGlow:SetTexture(path) end
 end
 
 local function paintAtlas(region, atlas)
@@ -707,28 +717,50 @@ local function paintAtlas(region, atlas)
     return ok and loaded ~= false
 end
 
+local function paintRing(region, atlas, key)
+    region:SetTexCoord(0, 1, 0, 1)
+    local eui = key == "blizzard" and rawget(_G, "EllesmereUI")
+    if type(eui) == "table" and type(eui.StockAtlas) == "function" then
+        local ok, loaded = pcall(eui.StockAtlas, region, atlas)
+        if ok and loaded ~= false then return true, true end
+        region:SetTexCoord(0, 1, 0, 1)
+    end
+    return paintAtlas(region, atlas), false
+end
+
 local function stockRing(slot, key, iconSize)
     local skin = slot.skin
+    skin.native = false
     if skin.masked then
         slot.icon:RemoveMaskTexture(skin.roundMask)
+        if skin.fill then
+            skin.fill:RemoveMaskTexture(skin.roundMask)
+            skin.hover:RemoveMaskTexture(skin.roundMask)
+        end
         skin.roundMask:Hide()
         skin.masked = nil
     end
     if skin.ring then skin.ring:Hide() end
+    if skin.ringGlow then skin.ringGlow:Hide() end
     if key == "ellesmere" or key == "xiv" then return end
 
     -- The editor points at a single icon in a larger window. Real action
     -- slots have a dedicated top layer above their cooldown.
     local anchor = iconSize and slot.icon or slot
-    local ring = skin.ring or (slot.top or slot):CreateTexture(nil, "ARTWORK", nil, 2)
+    local ring = skin.ring or ringTexture(slot.top or slot, 2)
     skin.ring = ring
     ring:ClearAllPoints()
-    ring:Hide()
-    -- StockAtlas can leave custom sheet coordinates on the texture.
-    ring:SetTexCoord(0, 1, 0, 1)
     ring:SetVertexColor(1, 1, 1)
+    if not iconSize and not skin.ringGlow then
+        skin.ringGlow = ringTexture(slot.top, 3)
+        skin.ringGlow:SetAllPoints(ring)
+        skin.ringGlow:SetBlendMode("ADD")
+    end
     local size = iconSize or view.SIZE
     if key == "classic" then
+        -- StockAtlas can leave custom sheet coordinates on either texture.
+        ring:SetTexCoord(0, 1, 0, 1)
+        if skin.ringGlow then skin.ringGlow:SetTexCoord(0, 1, 0, 1) end
         ring:SetPoint("CENTER", anchor, "CENTER", 0, -size / 36)
         ring:SetSize(size * 66 / 36, size * 66 / 36)
         skin.classicFilled = nil
@@ -738,22 +770,6 @@ local function stockRing(slot, key, iconSize)
 
     local atlas = "UI-HUD-ActionBar-IconFrame"
     if not (C_Texture and xiv.ask(C_Texture.GetAtlasInfo, atlas)) then return end
-    -- Forever's native atlas has bronze trim. For Blizzard prefer the
-    -- retail sheet exposed by EllesmereUI, or cool the native ring.
-    local eui = key == "blizzard" and rawget(_G, "EllesmereUI")
-    local retail = false
-    if type(eui) == "table" and type(eui.StockAtlas) == "function" then
-        local ok, loaded = pcall(eui.StockAtlas, ring, atlas)
-        retail = ok and loaded ~= false
-    end
-    if not retail then
-        ring:SetTexCoord(0, 1, 0, 1)
-        if not paintAtlas(ring, atlas) then return end
-        if key == "blizzard" then ring:SetVertexColor(0.73, 0.88, 1) end
-    end
-    ring:SetSize(size * 46 / 45, size)
-    ring:SetPoint("TOPLEFT", anchor, "TOPLEFT")
-    ring:Show()
     local maskAtlas = atlas .. "-Mask"
     local info = xiv.ask(C_Texture.GetAtlasInfo, maskAtlas)
     if type(info) ~= "table" then return end
@@ -761,12 +777,57 @@ local function stockRing(slot, key, iconSize)
     skin.roundMask = mask
     mask:Hide()
     if not paintAtlas(mask, maskAtlas) then return end
+    local loaded, retail = paintRing(ring, atlas, key)
+    if not loaded then return end
+    if skin.ringGlow and not paintRing(skin.ringGlow, atlas, key) then return end
+    if key == "blizzard" and not retail then ring:SetVertexColor(0.73, 0.88, 1) end
+    -- The stock frame has an extra column of padding on the right. Align
+    -- its origin with the full-size button and center only the icon mask.
+    ring:SetSize(size * 46 / 45, size)
+    ring:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
     mask:SetSize((info.width or 45) * size / 45, (info.height or 45) * size / 45)
     mask:ClearAllPoints()
     mask:SetPoint("CENTER", anchor, "CENTER")
     mask:Show()
     slot.icon:AddMaskTexture(mask)
+    if skin.fill then
+        skin.fill:AddMaskTexture(mask)
+        skin.hover:AddMaskTexture(mask)
+    end
     skin.masked = true
+    skin.native = true
+    ring:Show()
+end
+
+local function styleSquare(slot, key)
+    local skin = slot.skin
+    skin.rim:SetShown(not skin.native)
+    skin.edge:SetShown(not skin.native)
+    if skin.ringGlow then skin.ringGlow:Hide() end
+    -- Keep the controller hint inside the trim, including its cut corners.
+    local pad = skin.native and 3 or 0
+    skin.badge:ClearAllPoints()
+    skin.badge:SetPoint("BOTTOMRIGHT", slot.icon, "BOTTOMRIGHT", -pad, pad)
+    if key == "ellesmere" then
+        xiv.Theme.solid(skin.fill, 0.04, 0.055, 0.075, 1)
+        xiv.Theme.solid(skin.badge, 0.025, 0.04, 0.065, 0.9)
+        slot.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    else
+        xiv.Theme.solid(skin.badge, xiv.Theme.background())
+        slot.icon:SetTexCoord(0, 1, 0, 1)
+        if skin.native then
+            xiv.Theme.solid(skin.fill, 0, 0, 0, 0.5)
+        else
+            xiv.Theme.solid(skin.fill, xiv.Theme.background())
+        end
+    end
+    if skin.native then
+        slot.icon:ClearAllPoints()
+        slot.icon:SetAllPoints(slot)
+    elseif skin.pixel then
+        surround(skin.rim, slot, skin.pixel, skin.pixel)
+        surround(slot.icon, slot, -skin.pixel, -skin.pixel)
+    end
 end
 
 -- Use the same slot and cooldown frames for every look. Reset the swipe
@@ -788,27 +849,19 @@ local function styleSlot(slot, flat, key)
     slot.empty:SetShown(not flat and not slot.filled)
     setProc(slot, false)
     slot.current:Hide()
-    skin.rim:SetShown(flat)
-    skin.edge:SetShown(flat)
     skin.fill:SetShown(flat)
     skin.hover:SetShown(flat)
     skin.key:Hide()
     skin.badge:Hide()
-    slot.icon:ClearAllPoints()
     slot.count:ClearAllPoints()
     if flat then
         skin.pixel = nil
-        if key == "ellesmere" then
-            xiv.Theme.solid(skin.fill, 0.04, 0.055, 0.075, 1)
-            xiv.Theme.solid(skin.badge, 0.025, 0.04, 0.065, 0.9)
-            slot.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        else
-            xiv.Theme.solid(skin.fill, xiv.Theme.background())
-            xiv.Theme.solid(skin.badge, xiv.Theme.background())
-            slot.icon:SetTexCoord(0, 1, 0, 1)
-        end
+        styleSquare(slot, key)
         slot.count:SetPoint("TOPRIGHT", slot, "TOPRIGHT", -2, -2)
     else
+        skin.rim:Hide()
+        skin.edge:Hide()
+        slot.icon:ClearAllPoints()
         slot.icon:AddMaskTexture(slot.mask)
         slot.icon:SetAllPoints()
         slot.icon:SetTexCoord(0.06, 0.94, 0.06, 0.94)
@@ -817,7 +870,14 @@ local function styleSlot(slot, flat, key)
 end
 
 local function squareEdge(slot, current, proc)
-    if slot.skinKey == "classic" then quickslot(slot) end
+    if slot.skinKey == "classic" then
+        local native = slot.skin.native
+        quickslot(slot)
+        if native ~= slot.skin.native then
+            styleSquare(slot, "classic")
+            slot.edgeState = nil
+        end
+    end
     local state = proc and "proc" or current and "current" or slot.group.lit and "held" or "idle"
     if slot.edgeState == state then return end
     slot.edgeState = state
@@ -831,9 +891,13 @@ local function squareEdge(slot, current, proc)
     elseif slot.skinKey ~= "ellesmere" then
         r, g, b = xiv.Theme.edge()
     end
+    if slot.skin.native then
+        local glow = slot.skin.ringGlow
+        glow:SetShown(state ~= "idle")
+        if state ~= "idle" then glow:SetVertexColor(r, g, b) end
+        return
+    end
     xiv.Theme.solid(slot.skin.edge, r, g, b, 1)
-    -- A stock ring covers part of the inner edge. Repeat active states on
-    -- the outer pixel so the controller's current side is always visible.
     if state ~= "idle" and slot.skinKey ~= "ellesmere" then
         xiv.Theme.solid(slot.skin.rim, r, g, b, 1)
     else
@@ -855,8 +919,10 @@ local function squareHints(group, guide)
         local skin = slot.skin
         if skin.pixel ~= pixel then
             skin.pixel = pixel
-            surround(skin.rim, slot, pixel, pixel)
-            surround(slot.icon, slot, -pixel, -pixel)
+            if not skin.native then
+                surround(skin.rim, slot, pixel, pixel)
+                surround(slot.icon, slot, -pixel, -pixel)
+            end
         end
         skin.badge:SetShown(hints)
         skin.key:SetShown(hints)
@@ -1175,11 +1241,10 @@ end
 
 -- The vertical axis moves the camera. Calling that input R3 would suggest
 -- clicking the stick instead of moving it.
+local shortcutIconSize = 18
 local shortcuts = {
-    { key = "PAD2", action = "Bags" },
-    { key = "PAD3", action = "Quest map" },
-    { key = "PADDUP", action = "Tracker" },
-    { axis = "Right stick", action = "Zoom" },
+    { face = 3, action = "Bags" },
+    { face = 2, action = "Quest map" },
 }
 
 local function buildShortcuts(root)
@@ -1188,12 +1253,13 @@ local function buildShortcuts(root)
     panel.pill = three(panel, "BACKGROUND", view.CROSS, view.CROSS.pill, view.CROSS.pillCap)
     panel.keys, panel.actions, panel.rules = {}, {}, {}
     for i, item in ipairs(shortcuts) do
-        panel.keys[i] = caps(panel, 15)
-        panel.actions[i] = caps(panel, 14)
+        panel.keys[i] = art(panel, "ARTWORK", view.CROSS, view.CROSS.face.Letters[item.face])
+        panel.keys[i]:SetSize(shortcutIconSize, shortcutIconSize)
+        panel.actions[i] = caps(panel, 13)
         panel.actions[i]:SetText(item.action)
         if i > 1 then
             local rule = panel:CreateTexture(nil, "ARTWORK")
-            rule:SetSize(1, 30)
+            rule:SetSize(1, 14)
             panel.rules[i] = rule
         end
     end
@@ -1201,30 +1267,35 @@ local function buildShortcuts(root)
     view.shortcuts = panel
 end
 
+-- Shrink the artwork without scaling the anchor offsets in the editor.
+local function pickSize(units)
+    return S(units) * 0.8
+end
+
 local function buildPick(root)
     local pick = CreateFrame("Frame", nil, root)
-    pick:SetSize(S(5.6), S(2.6))
+    pick:SetSize(pickSize(5.6), pickSize(2.6))
     pick:SetFrameLevel(root:GetFrameLevel() + 60)
     pick.current = art(pick, "BACKGROUND", view.CROSS, view.CROSS.current)
-    pick.current:SetSize(S(0.66), S(0.66))
+    pick.current:SetSize(pickSize(0.66), pickSize(0.66))
     pick.current:SetBlendMode("ADD")
     pick.pieces = {}
     pick.numbers = {}
     for index = 1, 8 do
         local piece = art(pick, "ARTWORK", view.CROSS, view.CROSS.dpad[1])
-        piece:SetSize(S(view.PICK_PIECE), S(view.PICK_PIECE))
-        piece:SetPoint("CENTER", pick, "CENTER", S(view.PICK_PIECES[index][1]), -S(view.PICK_PIECES[index][2]))
+        piece:SetSize(pickSize(view.PICK_PIECE), pickSize(view.PICK_PIECE))
+        piece:SetPoint("CENTER", pick, "CENTER", pickSize(view.PICK_PIECES[index][1]), -pickSize(view.PICK_PIECES[index][2]))
         pick.pieces[index] = piece
         local number = pick:CreateFontString(nil, "OVERLAY")
-        number:SetFont(themedFont(view.FONT_CAPS), S(view.PICK_NUMBER), "")
+        number:SetFont(themedFont(view.FONT_CAPS), pickSize(view.PICK_NUMBER), "")
         number:SetShadowColor(0, 0, 0, 0.9)
         number:SetShadowOffset(1, -1)
-        number:SetPoint("CENTER", pick, "CENTER", S(view.PICK_SPOTS[index][1]), -S(view.PICK_SPOTS[index][2]))
+        number:SetPoint("CENTER", pick, "CENTER", pickSize(view.PICK_SPOTS[index][1]), -pickSize(view.PICK_SPOTS[index][2]))
         number:SetText(crossbar.PICK[index])
         pick.numbers[index] = number
     end
-    pick.label = caps(pick, S(view.PICK_LABEL))
-    pick.label:SetPoint("CENTER", pick, "CENTER", 0, -S(1.18))
+    pick.label = caps(pick, pickSize(view.PICK_LABEL))
+    pick.label:SetPoint("CENTER", pick, "CENTER", 0, -pickSize(1.18))
     pick.label:SetText("CHANGE SET")
     pick:Hide()
     view.pick = pick
@@ -1770,6 +1841,25 @@ local function setLabel()
     drawLabel(view, view.geo, word, number)
 end
 
+local function anchorShoulderPanel(panel, editing, padding)
+    local geo = view.geo
+    panel:ClearAllPoints()
+    if editing then
+        panel:SetPoint("CENTER", view.root, "TOPLEFT", geo.middle, -geo.mainY)
+    else
+        -- The root reserves the upper row even when it is hidden or detached.
+        local y = 6 - geo.mainTop
+        if (view.preview or xiv.setting("xhbShowTop")) and not xiv.setting("xhbWXSeparate") then
+            local half = geo.line and (geo.stripWidth + (geo.stripGap + 3) / 2 + geo.size * 0.6) or geo.topWidth / 2
+            local room = geo.middle - geo.topL[1] - half
+            if room < panel:GetWidth() / 2 + padding and geo.topRise < panel:GetHeight() + 10 then
+                y = 5
+            end
+        end
+        panel:SetPoint("BOTTOM", view.root, "TOP", 0, y)
+    end
+end
+
 local function showShortcuts(style, editing)
     local panel, geo = view.shortcuts, view.geo
     local r, g, b = 1, 0.87, 0.54
@@ -1779,37 +1869,28 @@ local function showShortcuts(style, editing)
     end
     for _, texture in ipairs(panel.astraPanel or {}) do texture:SetShown(geo.modern) end
     showThree(panel.pill, not geo.modern)
-    local font, width = themedFont(view.FONT_HELP), 92
+    -- The guide lists the full chord. Keep just the two quick opens here.
+    local faces = view.CROSS.face[style] or view.CROSS.face.Letters
+    local font, w = themedFont(view.FONT_HELP), 0
     for i, item in ipairs(shortcuts) do
         local key, action = panel.keys[i], panel.actions[i]
-        key:SetFont(font, 15, "")
-        key:SetText(item.axis or xiv.Pad.keyName(item.key, style))
-        key:SetTextColor(r, g, b)
-        action:SetFont(font, 14, "")
-        width = math.max(width, key:GetStringWidth() + 22, action:GetStringWidth() + 22)
-    end
-    local w = width * #shortcuts
-    panel:SetSize(w, 56)
-    if not geo.modern then layoutThree(panel.pill, panel, -16, -3, w + 32, 62) end
-    for i = 1, #shortcuts do
-        local x = (i - 0.5) * width
-        panel.keys[i]:ClearAllPoints()
-        panel.keys[i]:SetPoint("CENTER", panel, "LEFT", x, 9)
-        panel.actions[i]:ClearAllPoints()
-        panel.actions[i]:SetPoint("CENTER", panel, "LEFT", x, -9)
         if i > 1 then
             local rule = panel.rules[i]
             rule:SetColorTexture(r, g, b, 0.35)
             rule:ClearAllPoints()
-            rule:SetPoint("CENTER", panel, "LEFT", (i - 1) * width, 0)
+            rule:SetPoint("CENTER", panel, "LEFT", w, 0)
         end
+        coords(key, view.CROSS, faces[item.face])
+        action:SetFont(font, 13, "")
+        key:ClearAllPoints()
+        key:SetPoint("LEFT", panel, "LEFT", w + 10, 0)
+        action:ClearAllPoints()
+        action:SetPoint("LEFT", key, "RIGHT", 5, 0)
+        w = w + shortcutIconSize + action:GetStringWidth() + 25
     end
-    panel:ClearAllPoints()
-    if editing then
-        panel:SetPoint("CENTER", view.root, "TOPLEFT", geo.middle, -geo.mainY)
-    else
-        panel:SetPoint("BOTTOM", view.root, "TOP", 0, 10)
-    end
+    panel:SetSize(w, 28)
+    if not geo.modern then layoutThree(panel.pill, panel, -10, -3, w + 20, 34) end
+    anchorShoulderPanel(panel, editing, geo.modern and 5 or 15)
     panel:Show()
 end
 
@@ -1828,20 +1909,8 @@ local function setPick(state)
         return showShortcuts(style, editing)
     end
     view.shortcuts:Hide()
-    if (flat or editing) and not pick.bg then
-        pick.bg = pick:CreateTexture(nil, "BACKGROUND", nil, -1)
-        surround(pick.bg, pick, 5, 6)
-    end
-    if pick.bg then
-        if flat and view.geo.skinKey ~= "ellesmere" then
-            pick.bg:SetColorTexture(xiv.Theme.background())
-        else
-            pick.bg:SetColorTexture(0.04, 0.06, 0.08, 0.96)
-        end
-        pick.bg:SetShown(flat or editing or false)
-    end
     pick.current:SetShown(not flat)
-    pick.label:SetFont(themedFont(view.FONT_CAPS), S(view.PICK_LABEL), "")
+    pick.label:SetFont(themedFont(view.FONT_CAPS), pickSize(view.PICK_LABEL), "")
     local faces = view.CROSS.face[style] or view.CROSS.face.Letters
     for index = 1, 8 do
         local rect = index <= 4 and view.CROSS.dpad[index] or faces[index - 4]
@@ -1850,7 +1919,7 @@ local function setPick(state)
     local current = crossbar.baseSet()
     for index, number in ipairs(pick.numbers) do
         local on = crossbar.PICK[index] == current
-        number:SetFont(themedFont(view.FONT_CAPS), S(view.PICK_NUMBER), "")
+        number:SetFont(themedFont(view.FONT_CAPS), pickSize(view.PICK_NUMBER), "")
         if on and flat then
             number:SetTextColor(xiv.Theme.accent())
         elseif on then
@@ -1861,13 +1930,7 @@ local function setPick(state)
             number:SetTextColor(view.LABEL_COLOR[1], view.LABEL_COLOR[2], view.LABEL_COLOR[3])
         end
     end
-    local g = view.geo
-    pick:ClearAllPoints()
-    if editing then
-        pick:SetPoint("CENTER", view.root, "TOPLEFT", g.middle, -g.mainY)
-    else
-        pick:SetPoint("BOTTOM", view.root, "TOP", 0, 10)
-    end
+    anchorShoulderPanel(pick, editing, 5)
     pick:Show()
 end
 
