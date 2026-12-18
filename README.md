@@ -98,6 +98,22 @@ Packaging uses only Python's standard library. The test runner requires Lua 5.1 
 
 The installable archive and SHA-256 file are in `dist/`. The source archive is in `build/`. Only the installable ZIP belongs in a WoW addon manager. The two archives exclude saved variables, reference addons, previous builds and screenshots.
 
+## Publishing to CurseForge
+
+Every push to `main` runs the [build and tests](https://github.com/Raanh/AstraPad/actions/workflows/curseforge.yml). A manual run also checks the build without uploading. A **new version tag** on a commit in `main` triggers the same checks and submits the installable ZIP to [CurseForge](https://www.curseforge.com/wow/addons/astrapad) after they pass.
+
+| Tag format | Example | CurseForge channel |
+|---|---|---|
+| `vX.Y.Z-beta` | `v0.5.2-beta` | Beta |
+| `vX.Y.Z` | `v0.5.3` | Release |
+
+1. Update the numeric version in `AstraPad.toc`, `Core.lua` and the player guide. Put the new notes under `# AstraPad X.Y.Z` at the top of `CHANGELOG.md`. Check the tested WoW Forever version in `tools/curseforge.py`.
+2. Push to `main`, check the Actions run and test in game. Preview the upload metadata locally with `python3 tools/curseforge.py v0.5.2-beta` after building, substituting the intended tag.
+3. Tag the tested commit and push just that tag. For example, use `git tag v0.5.2-beta <commit>` followed by `git push origin v0.5.2-beta`. Use a fresh version for each new build.
+4. Open the Actions summary for the submitted file ID. CurseForge reviews files before publication. If the upload step fails, check the project files before retrying to avoid duplicate uploads.
+
+Maintainers keep the CurseForge author token in the GitHub Actions secret `CURSEFORGE_TOKEN`. Leave CurseForge's own automatic packaging disabled. The workflow sends the tested ZIP, the current changelog section and project relations to project `1882700`.
+
 ## Artwork
 
 The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tools/render.sh` with Swift and AppKit installed. This also produces PNG previews in `build/preview/` and a 400 × 400 logo in `build/AstraPad-400.png`. The renderer reads the project's SVG and uses vector paths for every UI texture. The package checks dimensions, encoding and SHA-256 against [the artwork manifest](artwork/manifest.json). Review any intentional drawing changes before updating that file.
@@ -105,7 +121,7 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 ## In-game test plan
 
 <details>
-<summary>Show the 17 in-game checks for contributors</summary>
+<summary>Show the 18 in-game checks for contributors</summary>
 
 1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 0.5.2 and verify existing trigger routes, scale and positions.
 2. **Appearance.** Try AstraPad and Starlight with Single line and Xross. Check controller hints, empty and occupied actions, proc glow, cooldown sweep, stack counts and editor prompts. Test a known cooldown. Look for clipped text, blank or solid-color textures and displaced icons. Check the same screens with EllesmereUI enabled.

@@ -1,0 +1,56 @@
+name: AstraPad build and CurseForge
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  addon:
+    if: github.repository == 'Raanh/AstraPad' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Build and test the installable ZIP
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends lua5.1
+          python3 tools/test.py
+
+      - name: Validate release notes, ZIP and version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            python3 tools/curseforge.py "$GITHUB_REF_NAME"
+          else
+            python3 tools/curseforge.py
+          fi
+
+      - name: Upload a new version tag to CurseForge
+        if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created
+        env:
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${CURSEFORGE_TOKEN:?Set the CURSEFORGE_TOKEN repository secret in GitHub Actions}"
+          version="${GITHUB_REF_NAME#v}"
+          archive="dist/AstraPad-${version%-beta}.zip"
+          # Send the token via stdin. Never put it in a URL or command argument.
+          file_id=$(printf 'X-Api-Token: %s\n' "$CURSEFORGE_TOKEN" |
+            curl -q --silent --show-error --fail --max-time 120 --header @- \
+              --form 'metadata=<dist/curseforge.json;type=application/json' \
+              --form "file=@$archive;type=application/zip" \
+              https://wow.curseforge.com/api/projects/1882700/upload-file |
+            jq -er '.id | select(type == "number" and . > 0)')
+          echo "Submitted CurseForge file $file_id"
+          echo "[Review file $file_id](https://authors.curseforge.com/#/projects/1882700/files/$file_id)" >> "$GITHUB_STEP_SUMMARY"
