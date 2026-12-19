@@ -1,4 +1,39 @@
-# AstraPad 0.5.3
+# AstraPad 1.0.0
+
+AstraPad’s first stable release brings a controller cross hotbar and persistent party targeting to WoW Forever. Use the D-pad to select an ally, cast several heals on them and keep the boss targeted.
+
+### Changes since 0.5.3 Beta
+
+- **Party frames** now have a stronger selection outline and an optional square layout. Switch back to rows to restore your previous dimensions.
+- **Healers** can show their own heals over time alongside debuffs WoW identifies as dispellable. In `/apad frames`, choose **Status effects → All**, **Buffs → My HoTs** and **Debuffs → I can dispel**.
+- **Controller recovery** returns Jump and Interact after trigger combinations, including after Stealth. Disconnecting the controller cancels the set picker.
+- **Targeting and editing** recheck the selected ally and action slots before use. If the party changes during combat and the outline clears, select your ally again with the D-pad.
+- **Summon Demon** opens outside combat and closes without casting if combat starts. Bind individual summons for fights. WoW’s native class and pet shortcuts remain available.
+- **The cross hotbar** hides spell and item names during play. The slot editor still shows them. Party frames now skip redundant health and aura updates.
+
+### Getting started
+
+Enable WoW’s Gamepad interface and disable XIV Forever and its Menus module. EllesmereUI is optional. Open `/apad` for settings or try `/apad test` while solo. Existing AstraPad settings and action slots carry over.
+
+## AstraPad 0.6.1
+
+- Made the D-pad selection easier to see on EllesmereUI party frames. A thicker outline with a dark inner edge stays visible when a teammate fades out of range. A separate stripe marks a teammate who is also your current target.
+- Added **Frame shape → Square** under `/apad frames`. Squares start at 84 × 84 and keep your party order. Switching back to **Rows** restores your previous width and height.
+- Added independent **Buffs** and **Debuffs** filters. To see your healing over time alongside effects you can remove, choose **Status effects → All**, **Buffs → My HoTs** and **Debuffs → I can dispel**. Existing characters keep their previous settings.
+
+## AstraPad 0.6.0
+
+- Fixed a test build error that stopped face buttons from casting spells on the normal and double-tap bars. Direct spells now use the active button without passing it between handlers.
+- Fixed a stuck L2 → R2 or R2 → L2 bar after Stealth and R1 targeting. Releasing both triggers returns Jump and Interact to WoW even if the trigger modifiers clear late.
+- Face buttons now return directly to WoW’s normal gamepad buttons when a held bar closes. The last line of `/apad status` shows the current mode, native page and bindings for Cross/A and Square/X.
+- Quick enemy cycles and the extra action button no longer count as the first tap of a double trigger. A late modifier release can now free the face buttons during combat. Losing the controller while picking a set cancels the picker.
+- Rapid trigger changes now use the same slot for the spell and its target. If a selected teammate leaves or the party refreshes during combat, check the outline and reselect with the D-pad. AstraPad cancels the next direct heal or helpful item if the selection expired.
+- The custom **Summon Demon** wheel closes on combat entry and opens only outside combat. Bind individual summons for use during fights. Native class and pet shortcuts stay available. A missing display, interrupted selection or changed slot cancels the wheel. Cross / A confirms the highlighted choice after a D-pad step.
+- Removed spell and item names above the crossbar and the matching Hotbar toggle. The slot editor still shows the selected name.
+- Editing now checks the source and destination again before changing a slot. If an edit fails, check the message and your cursor before retrying.
+- Combined repeated party and spell updates, skipped hidden health reads and unchanged icon colors, and reduced the work needed to enter and leave the editor. Existing settings, layouts and action slots carry over.
+
+## AstraPad 0.5.3
 
 - Put a spell group such as **Summon Demon** on the crossbar to open the Star Compass spell wheel over that slot. It matches your crossbar and shrinks near screen edges. Individual spells still cast directly.
 - Point the right stick at a spell and release to cast. If the wheel stays open in combat, press **Cross / A** to confirm. You can also cycle through spells with the D-pad. **Circle / B** cancels.

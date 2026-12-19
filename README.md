@@ -12,11 +12,13 @@ AstraPad adds a cross hotbar and party frames to WoW Forever. Highlight a teamma
 
 *WoW Forever style with Xross and Face only. Double-tap LT or RT to use the four slots above that side.*
 
-**[0.5.3 Beta](CHANGELOG.md)** · Open Summon Demon from the crossbar, point the right stick at a spell and release it to cast. Seven new class shortcut icons follow your crossbar style.
+**[AstraPad 1.0.0](CHANGELOG.md) · First stable release for WoW Forever**
+
+[Download the addon ZIP](https://github.com/Raanh/AstraPad/releases/download/v1.0.0/AstraPad-1.0.0.zip) · [Get it on CurseForge](https://www.curseforge.com/wow/addons/astrapad)
 
 ## Get started
 
-1. Download the repository with **Code → Download ZIP** and extract it, or clone it with Git. Copy the inner [AstraPad](AstraPad/) folder into `_forever_/Interface/AddOns/`. Check that the file `AddOns/AstraPad/AstraPad.toc` exists.
+1. Install AstraPad through CurseForge or extract the **AstraPad** folder from the [release ZIP](https://github.com/Raanh/AstraPad/releases/download/v1.0.0/AstraPad-1.0.0.zip) into `_forever_/Interface/AddOns/`. Check that the file `AddOns/AstraPad/AstraPad.toc` exists.
 2. Enable WoW's **Gamepad** interface and AstraPad. Disable XIV Forever and other addons that take over the same controller inputs. EllesmereUI is optional.
 3. Use `/apad` to open settings. While solo, type `/apad test` to practice selecting party rows. Repeat the command to close the preview. Real healing and hard targeting need a party.
 
@@ -55,6 +57,8 @@ Open `/apad triggers` to choose the double-tap layout, how many buttons it uses 
 ## Party frames
 
 Choose **Group order**, **Tank first** or **Me first** under `/apad frames`. The D-pad follows the visible order. For one-button confirmation, turn on **A to confirm target**. A keeps its usual action when there is no soft selection.
+
+For healing, try **Frame shape → Square** and leave **Status effects** on **All**. Choose **Buffs → My HoTs** and **Debuffs → I can dispel**. The icons beside each teammate show your supported heals over time and effects WoW flags as removable by your character. [Party layout and filters](AstraPad/README.md#party-layout-and-selection) lists the supported spells.
 
 | WoW Forever | Starlight |
 |:---:|:---:|
@@ -121,9 +125,9 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 ## In-game test plan
 
 <details>
-<summary>Show the 19 in-game checks for contributors</summary>
+<summary>Show the 21 in-game checks for contributors</summary>
 
-1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 0.5.3 and verify existing trigger routes, scale and positions.
+1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 1.0.0 and verify existing trigger routes, scale and positions.
 2. **Appearance.** Try AstraPad and Starlight with Single line and Xross. Check controller hints, empty and occupied actions, proc glow, cooldown sweep, stack counts and editor prompts. Test a known cooldown. Look for clipped text, blank or solid-color textures and displaced icons. Check the same screens with EllesmereUI enabled.
 3. **Targeting.** Solo, ensure up and down do nothing outside menus. Use `/apad test` to check party selection, names, class and role art, then end the preview. In a real party, keep an enemy targeted through two helpful spells on the same ally, with an attack between them. Confirm B cancels. Check aura edges, casts and debuffs.
 4. **Forms off.** Check that automatic switching starts on. Turn it off in `/apad forms` and record the manual set. Try a learned stance, stealth or a druid form. Use `/apad status` to identify the page. Verify the manual set stays visible. Re-enable the switch for the next test.
@@ -145,6 +149,8 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 
 14. **Party rows.** With Follow EUI and a real party, select yourself with the D-pad and confirm a border on all four sides. Check it with an enemy targeted, with yourself targeted, at full health and with absorbs. Repeat in Starlight. Try both size extremes, a nonzero row gap and both screen edges. Verify name clipping, power, casts, auras, mouse targeting and layout reset with undo.
 
+    **Healer check.** Select an ally and switch to Square. Try sizes 72 and 100. Verify the same ally stays selected, including when out of range. Set Status effects to All, Buffs to My HoTs and Debuffs to I can dispel. Apply a supported HoT and a long buff. Only your HoT should appear among buffs, alongside any dispellable debuff. Check the timer, refresh, expiration and removal in combat. Compare Everyone and All debuffs outside combat. Switch back to Rows and verify the original width and height.
+
 15. **Role order.** Use a group with assigned roles. With B to clear between tests, check the first row and D-pad traversal in Group order, Tank first and Me first. Heal a teammate, change the order out of combat and check the same teammate remains selected. Check an assignment change during combat keeps the current layout until combat ends. Try an unassigned player and the solo preview.
 
 16. **Party hard targets.** From an enemy, select a real teammate, press LB + →, release LB and check the actual target and cleared outline. LB + ← should restore the enemy. Use LB + ↑ and ↓ through a sorted group in both directions. Check self-targeting with LB + A. Enable Party → A to confirm target and repeat in combat. Check A jumps after B or confirmation, LT + A casts, and both shoulders still open shortcuts.
@@ -153,7 +159,7 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 
 18. **Button frames.** Select Follow EUI and check filled and empty slots in all four EllesmereUI looks. Check the right and bottom edges on both rows and the editor preview. Hold a trigger and check a highlighted spell for a single outline. Switch to Starlight and back to verify masks and controller hints.
 
-19. **Spell wheel.** Place Summon Demon as a group and an individual summon in separate slots. Open the group and check that the wheel stays over its slot after releasing the trigger. Point the right stick at a learned demon and release to cast. Check the highlighted name, gaps for unlearned demons, diagonal movement, D-pad cycling, Cross / A confirmation and Circle / B cancellation. Repeat on a double-tap bar and near the screen edge. Verify that L1 + L2 still opens WoW’s class wheel and a regular spell still works. Check `/apad wheel` for the last input and `/apad errors` for new warnings after testing in combat.
+19. **Spell wheel.** Place Summon Demon as a group and an individual summon in separate slots. Open the group outside combat and check that the wheel stays over its slot after releasing the trigger. Point the right stick at a learned demon and release to cast. Check the highlighted name, gaps, diagonal movement, D-pad cycling, Cross / A confirmation and Circle / B cancellation. Repeat on a double-tap bar and near the screen edge. Enter combat while the wheel is open. Verify it closes, refuses to reopen during combat and leaves normal bindings available. Run `/apad wheel` and `/apad errors` after testing.
 
 20. **Native class wheels.** With a warlock or hunter pet active, test L1 + L2 for commands and R1 + R2 for abilities. Check both wheels clear the visible double-tap rows. Try Single line, Xross, hidden upper rows and a moved bar. Verify the icons disappear when their shortcuts are unavailable. Check right-stick selection, autocast and cancellation both in and out of combat. Choose **Hotbar → Class wheels → WoW default** to verify restoration, then switch back to AstraPad icons.
 

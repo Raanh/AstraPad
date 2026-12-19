@@ -58,12 +58,27 @@ local BIND_STEPS = [[
     end
 ]]
 
--- Occupancy changes can be handled in the secure environment during combat.
--- Stable-size replacements are checked by GUID once lockdown permits it.
-local ROSTER = [[
-    self:SetAttribute("xiv-pick", nil)
+-- UnitGUID isn't available in restricted snippets. A secure group header
+-- signals roster refreshes even when party1 stays occupied by a new player.
+-- In combat prefer a fresh D-pad selection to guessing the new identity.
+local ROSTER_REFRESH = [[
+    local occupancyChanged = ...
+    if not occupancyChanged and self:GetAttribute("state-astrafight") ~= "fight"
+        and not (PlayerInCombat and PlayerInCombat()) then return end
+    local pick = self:GetAttribute("xiv-pick")
+    if pick and pick ~= 1 and self:GetAttribute("xiv-u-" .. pick) then
+        self:SetAttribute("xiv-stale", 1)
+        self:SetAttribute("xiv-pick", nil)
+        self:ClearBindings()
+    end
     self:SetAttribute("xiv-hard", nil)
     self:SetAttribute("xiv-previous", nil)
+]]
+
+-- The occupancy driver still handles solo, raid and preview transitions.
+local ROSTER = [[
+    self:RunAttribute("xiv-roster-refresh", true)
+    self:SetAttribute("xiv-pick", nil)
     self:ClearBindings()
     self:RunAttribute("xiv-bind-steps")
     local bar = self:GetFrameRef("crossbar")
@@ -75,7 +90,10 @@ local ROSTER = [[
 -- If a fight starts during an edit, release even the temporary Escape
 -- and confirm bindings. Reassert the held bar last so LT/RT+B still casts.
 local FIGHT = [[
-    if newstate ~= "fight" then return end
+    if newstate ~= "fight" then
+        self:SetAttribute("xiv-stale", nil)
+        return
+    end
     local editor = self:GetFrameRef("editor")
     if editor then editor:ClearBindings() end
     self:RunAttribute("xiv-bind-steps")
@@ -141,6 +159,7 @@ local STEP = [[
         pick = 1
     end
     if not hard then
+        h:SetAttribute("xiv-stale", nil)
         h:SetAttribute("xiv-pick", pick)
         h:RunAttribute("xiv-bind-pick")
         -- Four-button double taps leave the D-pad free for a new pick.
@@ -159,6 +178,7 @@ local STEP = [[
     else
         local unit = pick and h:GetAttribute("xiv-u-" .. pick)
         if not unit or not UnitExists(unit) then
+            if h:GetAttribute("xiv-pick") then h:SetAttribute("xiv-stale", 1) end
             h:SetAttribute("xiv-pick", nil)
             h:ClearBindings()
             return false
@@ -168,68 +188,85 @@ local STEP = [[
         self:SetAttribute("type", "target")
         self:SetAttribute("unit", unit)
     end
+    h:SetAttribute("xiv-stale", nil)
     h:SetAttribute("xiv-pick", nil)
     h:ClearBindings()
 ]]
 
 local CANCEL = [[
+    owner:SetAttribute("xiv-stale", nil)
     owner:SetAttribute("xiv-pick", nil)
     owner:ClearBindings()
     return false
 ]]
 
--- A controller trigger can also be WoW's self/focus modifier. Give the
--- deliberately chosen unit precedence only for this direct helpful click.
-local PRESS = [[
-    self:SetAttribute("unit", nil)
-    self:SetAttribute("checkselfcast", true)
-    self:SetAttribute("checkfocuscast", true)
-    self:SetAttribute("checkmouseovercast", true)
-    local h = owner
-    local pick = h:GetAttribute("xiv-pick")
-    if not pick or not down then
+-- The crossbar calls this after reconciling physical triggers. Return a
+-- unit for a direct heal, false to cancel, or nil for native targeting.
+local ROUTE = [[
+    local kind, id = ...
+    local pick = self:GetAttribute("xiv-pick")
+    if not pick and not self:GetAttribute("xiv-stale") then return end
+    local state = self:GetAttribute("state-astraroster")
+    if state == "sample" then return end
+    local helpful = id and ((kind == "spell" and IsSpellHelpful(id)) or (kind == "item" and IsHelpfulItem(id)))
+    local unit = pick and self:GetAttribute("xiv-u-" .. pick)
+    if not unit or not UnitExists(unit) or state == "solo" or state == "raid" then
+        if pick then
+            self:SetAttribute("xiv-pick", nil)
+            self:ClearBindings()
+        end
+        -- Never let a heal intended for a departed ally default to self
+        -- or a native modifier. Leave attacks and macro targeting alone.
+        if helpful then
+            self:SetAttribute("xiv-stale", nil)
+            self:SetAttribute("xiv-skipped", (self:GetAttribute("xiv-skipped") or 0) + 1)
+            return false
+        end
+        self:SetAttribute("xiv-stale", 1)
         return
     end
-    local state = h:GetAttribute("state-astraroster")
-    if state == "sample" or state == "solo" or state == "raid" then
-        return
-    end
-    local unit = h:GetAttribute("xiv-u-" .. pick)
-    if not unit or not UnitExists(unit) then
-        h:SetAttribute("xiv-pick", nil)
-        h:ClearBindings()
-        return
-    end
-    local action = self:GetAttribute("action")
-    if not action then
-        return
-    end
-    local kind, id = GetActionInfo(action)
-    local helpful = (kind == "spell" and IsSpellHelpful(id)) or (kind == "item" and IsHelpfulItem(id))
-    if not helpful then
-        return
-    end
-    self:SetAttribute("checkselfcast", false)
-    self:SetAttribute("checkfocuscast", false)
-    self:SetAttribute("checkmouseovercast", false)
-    self:SetAttribute("unit", unit)
-    if h:GetAttribute("xiv-keep") ~= 1 then
-        return nil, "used"
-    end
+    if helpful then return unit end
 ]]
 
-local PRESS_AFTER = [[
+local RESET_PRESS = [[
     self:SetAttribute("unit", nil)
     self:SetAttribute("checkselfcast", true)
     self:SetAttribute("checkfocuscast", true)
     self:SetAttribute("checkmouseovercast", true)
+]]
+
+local PRESS = [[
+    if down then
+        if owner:GetAttribute("xiv-keep") ~= 1 then return nil, "used" end
+        return
+    end
+]] .. RESET_PRESS
+
+local PRESS_AFTER = [[
+    if not self:GetAttribute("unit") then return end
+]] .. RESET_PRESS .. [[
     owner:SetAttribute("xiv-pick", nil)
     owner:ClearBindings()
 ]]
 
+local function roster()
+    if IsInRaid() then return "raid" end
+    local ids = {}
+    for i, unit in ipairs(xiv.PartyList.UNITS) do
+        ids[i] = xiv.ask(UnitGUID, unit) or (UnitExists(unit) and unit or "-")
+    end
+    return table.concat(ids, ":")
+end
+
 local function onAttribute(header, name, value)
-    if name == "xiv-pick" then
-        xiv.Log.add("nav-pick", value and (header:GetAttribute("xiv-u-" .. value) or "sample") or "dropped")
+    if name == "xiv-skipped" then
+        xiv.say("Party selection expired. Action cancelled. Check your target before casting again.")
+    elseif name == "xiv-pick" then
+        -- Only for reconciliation after combat. No identifiers are passed
+        -- into protected attributes, even when the API exposes GUIDs.
+        local unit = value and header:GetAttribute("xiv-u-" .. value)
+        nav.pickedGUID = unit and xiv.ask(UnitGUID, unit)
+        xiv.Log.add("nav-pick", value and (unit or "sample") or "dropped")
         xiv.Party.update()
         if xiv.CrossbarView and xiv.CrossbarView.updateTints then xiv.CrossbarView.updateTints() end
     end
@@ -243,6 +280,34 @@ local function makeButton(name, snippet)
     return button
 end
 
+-- One noninteractive child suffices. Blizzard calls refreshUnitChange on
+-- every group rebuild, including equal-size replacements. Exclude ordinary
+-- UNIT_NAME_UPDATE events so new NPC names cannot cancel a soft selection.
+local function watchRoster(header)
+    -- Keep the new header hidden from its first OnShow. Otherwise Blizzard
+    -- can allocate its first child before initialConfigFunction is set.
+    header:Hide()
+    local watch = CreateFrame("Frame", nil, header, "SecureGroupHeaderTemplate")
+    if watch.UnregisterEvent then watch:UnregisterEvent("UNIT_NAME_UPDATE") end
+    watch:SetPoint("TOPLEFT", UIParent, "TOPLEFT")
+    watch:SetAttribute("templateType", "Frame")
+    watch:SetAttribute("template", "SecureHandlerBaseTemplate")
+    watch:SetAttribute("unitsPerColumn", 1)
+    watch:SetAttribute("maxColumns", 1)
+    watch:SetAttribute("showPlayer", true)
+    watch:SetAttribute("showParty", true)
+    watch:SetAttribute("initialConfigFunction", [[
+        self:SetWidth(1)
+        self:SetHeight(1)
+        self:SetAttribute("refreshUnitChange", [=[
+            self:GetParent():GetParent():RunAttribute("xiv-roster-refresh")
+        ]=])
+    ]])
+    watch:Show()
+    header:Show()
+    nav.rosterWatch = watch
+end
+
 local function build()
     if nav.built then return end
     local header = CreateFrame("Frame", "AstraPadPartyNav", UIParent, "SecureHandlerStateTemplate")
@@ -251,8 +316,11 @@ local function build()
     header:SetFrameRef("arrows", nav.arrows)
     header:SetAttribute("xiv-bind-pick", BIND_PICK)
     header:SetAttribute("xiv-bind-steps", BIND_STEPS)
+    header:SetAttribute("xiv-roster-refresh", ROSTER_REFRESH)
+    header:SetAttribute("xiv-route", ROUTE)
     header:SetAttribute("_onstate-astraroster", ROSTER)
     header:SetAttribute("_onstate-astrafight", FIGHT)
+    watchRoster(header)
     if xiv.Binds.editOwner then header:SetFrameRef("editor", xiv.Binds.editOwner) end
     for i, step in ipairs(nav.STEPS) do
         local button = makeButton(step.name, STEP)
@@ -269,6 +337,7 @@ function nav.wrapPresses()
     local crossbar = xiv.Crossbar
     if nav.wrapped or not crossbar.built then return end
     nav.header:SetFrameRef("crossbar", crossbar.header)
+    crossbar.header:SetFrameRef("party", nav.header)
     for index = 1, crossbar.SLOTS do
         SecureHandlerWrapScript(_G["AstraPadPress" .. index], "OnClick", nav.header, PRESS, PRESS_AFTER)
     end
@@ -277,7 +346,7 @@ end
 
 -- Preserve the selection while menus are open. Give their gamepad bindings
 -- priority, including B, then restore both sets of overrides on close.
-local function syncKeys(game)
+local function syncKeys(game, batch)
     if not nav.built or InCombatLockdown() then return end
     local header = nav.header
     local editing = (xiv.CrossbarEdit and xiv.CrossbarEdit.active) or (xiv.Options and xiv.Options.open)
@@ -299,11 +368,12 @@ local function syncKeys(game)
     SecureHandlerExecute(header, [[
         self:RunAttribute("xiv-bind-steps")
         self:RunAttribute("xiv-bind-pick")
+    ]] .. (batch == true and "" or [[
         local bar = self:GetFrameRef("crossbar")
         if bar and (bar:GetAttribute("xiv-mode") ~= "none" or bar:GetAttribute("ap-wheel")) then
             bar:RunAttribute("xiv-apply")
         end
-    ]])
+    ]]))
 end
 
 function nav.updateConfirm()
@@ -312,15 +382,6 @@ end
 
 local GROUP = "[@raid1,exists] raid; [@party4,exists] four; [@party3,exists] three; [@party2,exists] two; [@party1,exists] one; solo"
 local SAMPLE = "[combat][@raid1,exists][@party1,exists][group] solo; sample"
-
-local function roster()
-    if IsInRaid() then return "raid" end
-    local ids = {}
-    for i, unit in ipairs(xiv.PartyList.UNITS) do
-        ids[i] = xiv.ask(UnitGUID, unit) or (UnitExists(unit) and unit or "-")
-    end
-    return table.concat(ids, ":")
-end
 
 -- A pick always identifies the original unit button. Sorting only changes
 -- the order we visit them, so an active heal cannot move to another player.
@@ -369,6 +430,7 @@ function nav.refresh()
     local samples = xiv.Party.samples
     nav.crossbarOn = xiv.Crossbar.enabled
     nav.roster = roster()
+    header:SetAttribute("xiv-stale", nil)
     header:SetAttribute("xiv-pick", nil)
     header:SetAttribute("xiv-enabled", xiv.setting("nav") and nav.crossbarOn and (samples or xiv.PartyList.shows()) and true or nil)
     header:SetAttribute("xiv-keep", xiv.setting("navKeep") and 1 or 0)
@@ -431,10 +493,11 @@ function nav.describe()
     elseif not state or state == "solo" or state == "raid" then
         mode = (state or "waiting") .. " (up/down do nothing)"
     end
+    local size = xiv.PartyList.ROW_SIZE
     return {
         "Party navigation " .. mode .. ", selection " .. tostring(nav.pick() or nav.pickSample() or "none"),
         "Party frames  " .. (orderNames[xiv.setting("partyOrder")] or orderNames.group)
-            .. "  |  " .. xiv.setting("partyWidth") .. " x " .. xiv.setting("partyHeight")
+            .. "  |  " .. size.w .. " x " .. size.h
             .. "  |  Scale " .. xiv.setting("partyScale") .. "%",
         "Up " .. assignment(xiv.Pad.NAV_UP) .. ", Down " .. assignment(xiv.Pad.NAV_DOWN),
     }
@@ -445,10 +508,16 @@ local function checkRoster()
     local current = roster()
     if nav.roster ~= current then
         nav.roster = current
-        nav.header:SetAttribute("xiv-pick", nil)
+        -- A fresh selection after a roster change can survive combat exit
+        -- when the client supplies enough information to verify it.
+        local unit = nav.pick()
+        if unit and unit ~= "player" and (not nav.pickedGUID or nav.pickedGUID ~= xiv.ask(UnitGUID, unit)) then
+            nav.header:SetAttribute("xiv-stale", 1)
+            nav.header:SetAttribute("xiv-pick", nil)
+            ClearOverrideBindings(nav.header)
+        end
         nav.header:SetAttribute("xiv-hard", nil)
         nav.header:SetAttribute("xiv-previous", nil)
-        ClearOverrideBindings(nav.header)
     end
     syncTarget()
 end

@@ -96,9 +96,15 @@ function binds.gameKeys()
     return keys
 end
 
-function binds.claim(name, keys, fight, calm, command, force)
-    binds.claims[name] = { keys = keys, fight = fight and true or false, calm = calm and true or false, command = command and true or false,
+-- Stage related overrides together. A commit clears and rebuilds both
+-- owners, so publishing half of an editor change wastes a complete pass.
+function binds.setClaim(name, keys, fight, calm, command, force)
+    binds.claims[name] = keys and { keys = keys, fight = fight and true or false, calm = calm and true or false, command = command and true or false,
         force = force and true or false }
+end
+
+function binds.claim(...)
+    binds.setClaim(...)
     return binds.commit()
 end
 
@@ -106,16 +112,21 @@ function binds.yieldFocus(name)
     binds.focusYields[name] = true
 end
 
-function binds.release(name)
-    if not binds.claims[name] then
+function binds.release(name, paired)
+    if not binds.claims[name] and not binds.claims[paired] then
         return true
     end
     binds.claims[name] = nil
+    if paired then binds.claims[paired] = nil end
     return binds.commit()
 end
 
-function binds.onCommit(fn)
-    binds.listeners[#binds.listeners + 1] = fn
+function binds.onCommit(fn, last)
+    if last then
+        binds.finalize = fn
+    else
+        binds.listeners[#binds.listeners + 1] = fn
+    end
 end
 
 local function sortedNames()
@@ -146,6 +157,7 @@ function binds.commit()
     local focus = binds.windowsUp()
     binds.observedKeys, binds.observedFocus = game, focus
     binds.observedBook = xiv.CrossbarEdit and xiv.CrossbarEdit.bookReady()
+    binds.observedWheel = xiv.ClassWheels and xiv.Crossbar.enabled and xiv.ClassWheels.current() or nil
     binds.stepped = {}
     for _, name in ipairs(sortedNames()) do
         local claim = binds.claims[name]
@@ -182,9 +194,12 @@ function binds.commit()
         binds.steppedText = text
         xiv.Log.add("stepped", text)
     end
+    -- The held bar has priority over the editor and temporary party keys.
+    -- Tell the listeners it will be reasserted once, after their changes.
     for _, fn in ipairs(binds.listeners) do
-        pcall(fn, game)
+        pcall(fn, game, binds.finalize ~= nil)
     end
+    if binds.finalize then pcall(binds.finalize, game) end
     return true
 end
 
@@ -203,10 +218,11 @@ local function sameKeys(a, b)
 end
 
 function binds.observe()
-    if xiv.ClassWheels and xiv.Crossbar.enabled then xiv.ClassWheels.observe() end
+    local wheel
+    if xiv.ClassWheels and xiv.Crossbar.enabled then wheel = xiv.ClassWheels.observe() end
     if InCombatLockdown() or binds.inFight then return end
     if xiv.Crossbar and xiv.Crossbar.enabled then xiv.Crossbar.hideNative(true) end
-    if not sameKeys(binds.gameKeys(), binds.observedKeys)
+    if wheel ~= binds.observedWheel or not sameKeys(binds.gameKeys(), binds.observedKeys)
         or binds.windowsUp() ~= binds.observedFocus
         or (xiv.CrossbarEdit and xiv.CrossbarEdit.bookReady()) ~= binds.observedBook then
         binds.commit()

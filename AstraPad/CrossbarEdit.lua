@@ -123,7 +123,8 @@ local function claimKeys()
     if not back and xiv.Pad.SET_KEY and xiv.Pad.SET_KEY ~= "" and xiv.setting("xhbSetChange") then
         keys[xiv.Pad.SET_KEY] = "AstraPadSetKey"
     end
-    xiv.Binds.claim("xhb-edit", keys, false, true, false, not back)
+    -- Both claims must be installed before the held bar is reapplied.
+    xiv.Binds.setClaim("xhb-edit", keys, false, true, false, not back)
 
     local triggers = {}
     for _, key in ipairs(xiv.Pad.allVariants(xiv.Pad.LEFT_TRIGGER)) do
@@ -167,13 +168,12 @@ function edit.start(fromBook)
     end
     edit.active = true
     edit.fromBook = fromBook == true
-    edit.source = nil
+    edit.source, edit.selected = nil, nil
     edit.outside = nil
     edit.dialog = nil
     xiv.Log.add("edit", "start")
     usedTrigger()
     crossbar.header:SetAttribute("xiv-editing", 1)
-    apply()
     claimKeys()
     edit.refresh()
     return true
@@ -186,7 +186,7 @@ function edit.stop()
     showGameEditor()
     edit.active = false
     edit.fromBook = false
-    edit.source = nil
+    edit.source, edit.selected = nil, nil
     edit.outside = nil
     edit.dialog = nil
     xiv.Log.add("edit", "stop")
@@ -195,10 +195,8 @@ function edit.stop()
     elseif crossbar.header then
         usedTrigger()
         crossbar.header:SetAttribute("xiv-editing", nil)
-        apply()
     end
-    xiv.Binds.release("xhb-edit")
-    xiv.Binds.release("xhb-edit-triggers")
+    xiv.Binds.release("xhb-edit", "xhb-edit-triggers")
     edit.refresh()
 end
 
@@ -210,34 +208,113 @@ function edit.toggle()
     end
 end
 
-local function move(from, to)
-    crossbar.pickup(from)
-    if not GetCursorInfo() then return end
-    crossbar.place(to)
-    if GetCursorInfo() then
-        crossbar.place(from)
-    end
+-- Shared slots can change independently of this editor. An unknown action
+-- must never be treated as an empty destination or as permission to erase.
+local empty = {}
+local function snapshot(action)
+    local kind, id, sub, macro = crossbar.actionInfo(action)
+    if kind == nil and not crossbar.hasAction(action) then return empty end
+    if not kind or (id == nil and not macro) then return nil end
+    return {actionKind = kind, actionID = id, actionSub = sub, macroName = macro}
 end
 
-local function placeOutside(action)
+local function same(a, b)
+    return a and b and a.actionKind == b.actionKind and a.actionID == b.actionID
+        and a.actionSub == b.actionSub and a.macroName == b.macroName
+end
+
+local function abortEdit(reason)
+    edit.source, edit.selected = nil, nil
+    if edit.dialog then
+        edit.dialog = nil
+        claimKeys()
+    end
+    xiv.say(reason)
+    if edit.active then edit.refresh() end
+    view.refreshSlots()
+end
+
+local changed = "The hotbar slot changed or could not be read. Choose it again."
+local failed = "Could not finish the edit. Check the slots and any action on your cursor."
+
+local function take(action, expected)
+    return not InCombatLockdown() and not GetCursorInfo() and expected ~= empty
+        and same(snapshot(action), expected) and crossbar.pickup(action)
+        and GetCursorInfo() and snapshot(action) == empty
+end
+
+-- A successful API call can still be a no-op. Leave the cursor alone until
+-- the destination actually changed, including when a pickup hook changed it.
+local function put(action, expected)
+    if InCombatLockdown() or not GetCursorInfo() or not same(snapshot(action), expected) then return false end
+    if not crossbar.place(action) then return false end
+    local after = snapshot(action)
+    if after and after ~= empty and not same(after, expected) then return after end
+end
+
+local function move(from, to, dest)
+    local source = edit.selected
+    if same(source, dest) then return true end
+    if not take(from, source) then return false end
+    local placed = put(to, dest)
+    if not placed then
+        -- Restore a failed move only into a still-empty source. If that
+        -- also fails, the player retains the action on the cursor.
+        if not same(snapshot(to), source) then put(from, empty) end
+        return false
+    end
+    if not same(placed, source) then return false end
+    if dest ~= empty and not same(put(from, empty), dest) then return false end
+    return not GetCursorInfo()
+end
+
+local function placeOutside(action, dest)
     local outside = edit.outside
-    local ok = pcall(outside.pickup, unpack(outside.params))
-    if ok and GetCursorInfo() then
-        crossbar.place(action)
-        ClearCursor()
-        edit.stop()
-        view.refreshSlots()
-    else
-        xiv.say("Could not pick up that action. Choose it again in the game window.")
-        edit.stop()
+    if not pcall(outside.pickup, unpack(outside.params)) or not put(action, dest) then
+        abortEdit(failed)
+        return
     end
+    if GetCursorInfo() then ClearCursor() end
+    edit.stop()
+    view.refreshSlots()
 end
 
-local function ask(action, replace)
-    edit.dialog = { action = action, replace = replace, choice = 2 }
+function edit.mouse(slot, pickup)
+    if edit.dialog or edit.source or edit.outside then
+        abortEdit("Mouse edit skipped. Finish or exit the controller editor before dragging.")
+        return
+    end
+    local dest = snapshot(slot.action)
+    if not same(slot, dest) or slot.filled ~= (dest ~= empty) then
+        abortEdit(changed)
+        return
+    end
+    if pickup then
+        if dest == empty then return end
+        if not take(slot.action, dest) then return abortEdit(failed) end
+    elseif not put(slot.action, dest) then
+        return abortEdit(failed)
+    end
+    view.refreshSlots()
+end
+
+local function ask(action, replace, expected)
+    edit.dialog = { action = action, replace = replace, expected = expected, choice = 2 }
     claimKeys()
     edit.refresh()
 end
+
+-- Dismiss stale questions promptly, but still recheck on Yes in case
+-- another addon changed the slot before the event reached us.
+local function validateDialog()
+    local dialog = edit.dialog
+    if dialog and not dialog.applying and not InCombatLockdown()
+        and not same(snapshot(dialog.action), dialog.expected) then
+        abortEdit(changed)
+    end
+end
+xiv.on("ACTIONBAR_SLOT_CHANGED", validateDialog)
+xiv.on("UPDATE_MACROS", validateDialog)
 
 local function canEdit()
     if not edit.active or InCombatLockdown() then return false end
@@ -261,28 +338,32 @@ function edit.press(index)
         return
     end
     usedTrigger()
+    local dest = snapshot(action)
+    if not dest or (edit.source and not same(edit.selected, snapshot(edit.source))) then
+        return abortEdit(changed)
+    end
     if edit.outside then
-        if crossbar.hasAction(action) then
-            ask(action, true)
+        if dest ~= empty then
+            ask(action, true, dest)
         else
-            placeOutside(action)
+            placeOutside(action, dest)
         end
         return
     end
     if not edit.source then
-        if not crossbar.hasAction(action) then
+        if dest == empty then
             return
         end
-        edit.source = action
+        edit.source, edit.selected = action, dest
         edit.refresh()
         return
     end
     if action == edit.source then
-        ask(action, false)
+        ask(action, false, dest)
         return
     end
-    move(edit.source, action)
-    edit.source = nil
+    if not move(edit.source, action, dest) then return abortEdit(failed) end
+    edit.source, edit.selected = nil, nil
     edit.refresh()
     view.refreshSlots()
 end
@@ -292,13 +373,17 @@ function edit.confirm()
         return
     end
     if edit.dialog.choice == 1 then
-        if edit.dialog.replace then
-            placeOutside(edit.dialog.action)
+        local dialog = edit.dialog
+        if not same(snapshot(dialog.action), dialog.expected) then return abortEdit(changed) end
+        -- A native pickup can itself fire ACTIONBAR_SLOT_CHANGED.
+        dialog.applying = true
+        if dialog.replace then
+            placeOutside(dialog.action, dialog.expected)
             return
         end
-        crossbar.pickup(edit.dialog.action)
-        if GetCursorInfo() then ClearCursor() end
-        edit.source = nil
+        if not take(dialog.action, dialog.expected) then return abortEdit(failed) end
+        ClearCursor()
+        edit.source, edit.selected = nil, nil
         view.refreshSlots()
     end
     edit.dialog = nil
@@ -317,7 +402,7 @@ function edit.cancel()
         return
     end
     if edit.source and not held() then
-        edit.source = nil
+        edit.source, edit.selected = nil, nil
         edit.refresh()
     elseif edit.fromBook and not held() then
         edit.stop()
@@ -332,7 +417,7 @@ function edit.placeFrom(pickup, params, texture, name)
     if not edit.active and not edit.start() then
         return false
     end
-    edit.outside = { pickup = pickup, params = params or {}, texture = texture, name = name }
+    edit.outside = { pickup = pickup, params = params and {unpack(params)} or {}, texture = texture, name = name }
     xiv.Log.add("edit", "place " .. tostring(name))
     edit.refresh()
     return true
@@ -587,6 +672,8 @@ local function build()
     edit.overlay:Hide()
 
     local window = CreateFrame("Frame", nil, root)
+    -- Keep the confirmation visible when the bar is close to the top edge.
+    if window.SetClampedToScreen then window:SetClampedToScreen(true) end
     window:SetFrameLevel(90)
     window.surface = surface(window, 89)
     window.band = band(window)

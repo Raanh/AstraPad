@@ -24,6 +24,7 @@ local function status()
         say("EllesmereUI Raid & Party Frames is also enabled. Turn it off to avoid duplicate party lists.")
     end
     if bar.lastError then say("Last display error: " .. tostring(bar.lastError)) end
+    if bar.enabled then say(bar.faceStatus()) end
 end
 
 local function help()

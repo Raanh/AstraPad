@@ -4,7 +4,7 @@ local wheel = {}
 app.SpellWheel = wheel
 local art = app.MEDIA.."Textures\\Menu\\"
 local SIZE, RADIUS, ICON = 256, 60, 34
-local currentList
+local currentList, displayState
 
 -- The system setting creates button events from stick motion. Native
 -- flyouts listen for an analog stick and dismiss on button presses.
@@ -115,6 +115,11 @@ local function build()
     if wheel.frame then return wheel.frame end
     local f = CreateFrame("Frame", "AstraPadSpellWheel", UIParent)
     f:Hide()
+    f:SetScript("OnHide",function()
+        if displayState and wheel.owner and not InCombatLockdown() then
+            displayState:SetAttribute("visible",nil)
+        end
+    end)
     f:EnableMouse(false)
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     if f.EnableGamePadStick then
@@ -145,11 +150,11 @@ local function build()
 end
 
 local function stop()
-    if wheel.frame then
-        if wheel.frame.EnableGamePadStick then wheel.frame:EnableGamePadStick(false) end
-        wheel.frame:Hide()
-    end
     wheel.owner, wheel.selected, currentList = nil, nil, nil
+    if wheel.frame then
+        wheel.frame:Hide()
+        if wheel.frame.EnableGamePadStick then wheel.frame:EnableGamePadStick(false) end
+    end
 end
 
 local function highlight(index)
@@ -209,34 +214,55 @@ local function display(list,index,mode)
     wheel.owner, currentList = list.id, list
     highlight(nil)
     f:Show()
+    if not f:IsVisible() then return false end
     if f.EnableGamePadStick and not nativeOpen() then f:EnableGamePadStick(true) end
     return true
 end
 
 wheel.openVisual, wheel.highlight, wheel.stop = display, highlight, stop
 
--- The display only observes the secure header. No Blizzard popup is
--- attached, reparented or clicked. Stick motion never calls a cast API.
+-- A separate protected frame acknowledges a complete paint without
+-- re-entering the header's attribute handler. A failed paint cannot
+-- supply a spell, a sector or a key binding to secure code.
 local lists = {}
 local function changed(name,value)
     if name == "ap-choice" then
-        if wheel.owner then wheel.highlight(value) end
+        if not value or not wheel.owner or InCombatLockdown() or nativeOpen() then return end
+        wheel.highlight(value)
     elseif value then
         local h = bar.header
         wheel.id, wheel.last = value, "open"
+        if InCombatLockdown() or nativeOpen() then
+            wheel.last = "unavailable"
+            return
+        end
         if not wheel.openVisual(lists[value],h:GetAttribute("ap-index"),h:GetAttribute("ap-mode")) then
             wheel.last = "missing slot anchor"
+            return
         end
     else
         wheel.stop()
         if wheel.last == "open" then wheel.last = "closed" end
+        return
     end
+    if wheel.owner then displayState:SetAttribute("visible",1) end
 end
 
+local lastNotice
 function wheel.changed(name,value)
+    if name == "ap-denied" then
+        if not value then return end
+        wheel.id, wheel.last = value, "combat"
+        local now = GetTime()
+        if not lastNotice or now - lastNotice >= 3 then
+            lastNotice = now
+            app.say("Spell groups open outside combat. Bind an individual spell to use it in combat.")
+        end
+        return
+    end
     local ok,err = pcall(changed,name,value)
     if not ok then
-        wheel.stop()
+        pcall(wheel.stop)
         wheel.last,bar.lastError = "display error","Spell wheel: "..tostring(err)
     end
     if name == "ap-wheel" or not ok then
@@ -247,6 +273,13 @@ end
 
 local OPEN = [[
     local id, action, index, mode = ...
+    if PlayerInCombat() then
+        self:SetAttribute("ap-denied", nil)
+        self:SetAttribute("ap-denied", id)
+        return
+    end
+    if SecureCmdOptionParse("[@player,dead] 1; 0") == "1" then return end
+    self:GetFrameRef("ap-display"):SetAttribute("visible", nil)
     self:SetAttribute("ap-input", nil)
     self:SetAttribute("ap-action", action)
     self:SetAttribute("ap-index", index)
@@ -254,15 +287,39 @@ local OPEN = [[
     self:SetAttribute("ap-choice", nil)
     self:SetAttribute("ap-ticks", 0)
     self:SetAttribute("ap-wheel", id)
+    if not self:RunAttribute("ap-live") then return end
     self:RunAttribute("xiv-apply")
     self:SetAttribute("state-xivtick", "tick")
 ]]
 
 local CLOSE = [[
+    self:GetFrameRef("ap-display"):SetAttribute("visible", nil)
     self:SetAttribute("ap-wheel", nil)
     self:SetAttribute("ap-choice", nil)
     self:SetAttribute("ap-armed", nil)
+    self:SetAttribute("ap-dpad", nil)
     for i = 1,4 do self:SetAttribute("ap-held-" .. i, nil) end
+]]
+
+-- A display cannot acknowledge a new selection during lockdown. Cancel
+-- at the combat transition, and also guard input before its driver runs.
+local LIVE = [[
+    local id = self:GetAttribute("ap-wheel")
+    if not id then return end
+    if not PlayerInCombat() and self:GetFrameRef("ap-display"):GetAttribute("visible") then
+        local kind, current = GetActionInfo(self:GetAttribute("ap-action"))
+        if kind == "flyout" and current == id then return id end
+    end
+    self:RunAttribute("ap-close")
+    self:RunAttribute("xiv-apply")
+]]
+
+local SELECT = [[
+    local choice = ...
+    if self:GetAttribute("ap-choice") == choice then return true end
+    self:GetFrameRef("ap-display"):SetAttribute("visible", nil)
+    self:SetAttribute("ap-choice", choice)
+    return self:RunAttribute("ap-live")
 ]]
 
 local BIND = [[
@@ -279,7 +336,11 @@ local AIM = [[
     if not stick then return end
     local x,y = stick.x, stick.y
     local length2 = x*x + y*y
-    if length2 < 0.25 then return length2 end
+    if length2 < 0.25 then
+        if self:GetAttribute("ap-dpad") then self:SetAttribute("ap-dpad", nil) end
+        return length2
+    end
+    if self:GetAttribute("ap-dpad") then return end
     local ax,ay = x < 0 and -x or x, y < 0 and -y or y
     local choice
     if ax < ay * 0.41421356 then
@@ -291,15 +352,13 @@ local AIM = [[
     else
         choice = x > 0 and 4 or 6
     end
-    if self:GetAttribute("ap-choice") ~= choice then
-        self:SetAttribute("ap-choice", choice)
-    end
-    return length2
+    if self:RunAttribute("ap-select", choice) then return length2 end
 ]]
 
 -- Sample only while open, using the existing secure crossbar state driver.
 -- This also supports a controller which has no digital stick transitions.
 local POLL = [[
+    if not self:RunAttribute("ap-live") then return end
     local ticks = self:GetAttribute("ap-ticks") + 1
     if ticks >= 200 then
         self:RunAttribute("ap-close")
@@ -324,15 +383,14 @@ local INPUT = [[
     self:SetAttribute("type", nil)
     self:SetAttribute("spell", nil)
     local h = owner
-    local id = h:GetAttribute("ap-wheel")
+    local id = h:RunAttribute("ap-live")
     if not id then return false end
     local axis = self:GetAttribute("ap-axis")
     local op = self:GetAttribute("ap-op")
     if not axis and not down then return false end
     h:SetAttribute("ap-input", axis and ("axis "..axis..(down and " down" or " up")) or op)
     h:SetAttribute("ap-ticks", 0)
-    local kind, current = GetActionInfo(h:GetAttribute("ap-action"))
-    if kind ~= "flyout" or current ~= id or op == "cancel" then
+    if op == "cancel" then
         h:RunAttribute("ap-close")
         h:RunAttribute("xiv-apply")
         return false
@@ -350,26 +408,30 @@ local INPUT = [[
         for i = 1,4 do
             if h:GetAttribute("ap-held-" .. i) then return false end
         end
-        if not h:GetAttribute("ap-armed") then return false end
+        if not h:GetAttribute("ap-armed") then
+            if h:GetAttribute("ap-dpad") then h:RunAttribute("ap-aim") end
+            return false
+        end
         h:SetAttribute("ap-armed", nil)
         local pad = GetGamePadState()
         local stick = pad and pad.sticks and pad.sticks[h:GetAttribute("ap-stick")]
         if not stick or stick.x*stick.x + stick.y*stick.y > 0.5 then return false end
     elseif op == "next" or op == "prev" then
         h:SetAttribute("ap-armed", nil)
+        local pad = GetGamePadState()
+        local stick = pad and pad.sticks and pad.sticks[h:GetAttribute("ap-stick")]
+        h:SetAttribute("ap-dpad", stick and stick.x*stick.x + stick.y*stick.y >= 0.25 and 1 or nil)
         local step = op == "next" and 1 or -1
         local i = h:GetAttribute("ap-choice") or (step == 1 and 0 or 1)
         for count = 1,8 do
             i = (i - 1 + step) % 8 + 1
             if h:GetAttribute("ap-spell-" .. id .. "-" .. i) then
-                h:SetAttribute("ap-choice", i)
+                h:RunAttribute("ap-select", i)
                 break
             end
         end
         return false
-    elseif op == "confirm" then
-        h:RunAttribute("ap-aim")
-    else
+    elseif op ~= "confirm" then
         return false
     end
     local choice = h:GetAttribute("ap-choice")
@@ -388,8 +450,12 @@ local controls = {
 }
 
 local function setup(h)
+    displayState = CreateFrame("Frame",nil,UIParent,"SecureHandlerBaseTemplate")
+    h:SetFrameRef("ap-display",displayState)
     h:SetAttribute("ap-open",OPEN)
     h:SetAttribute("ap-close",CLOSE)
+    h:SetAttribute("ap-live",LIVE)
+    h:SetAttribute("ap-select",SELECT)
     h:SetAttribute("ap-bind",BIND)
     h:SetAttribute("ap-aim",AIM)
     h:SetAttribute("ap-poll",POLL)
@@ -446,7 +512,7 @@ local function eachGroup(visit)
         for i,slot in ipairs(slots) do
             local ok,kind,id = pcall(GetActionInfo,slot)
             if ok and not app.isSecret(kind) and not app.isSecret(id) and kind == "flyout" and id then
-                visit(id,label,i)
+                visit(id,slot,label,i)
             end
         end
     end
@@ -466,7 +532,6 @@ local function cameraIndex()
 end
 
 local function configureKeys(h,withAxes)
-    h:SetAttribute("ap-stick",cameraIndex())
     local n = 0
     for i,control in ipairs(controls) do
         if type(control[2]) ~= "number" or withAxes then
@@ -481,28 +546,54 @@ local function configureKeys(h,withAxes)
     h:SetAttribute("ap-has-axis-keys",withAxes)
 end
 
+local dismissPending
 local function dismiss()
-    if bar.header and bar.header:GetAttribute("ap-wheel") and not InCombatLockdown() then
-        SecureHandlerExecute(bar.header, [[self:RunAttribute("ap-close"); self:RunAttribute("xiv-apply")]])
+    dismissPending = nil
+    if not bar.header or not bar.header:GetAttribute("ap-wheel") then return end
+    if InCombatLockdown() then
+        dismissPending = true
+        wheel.stop()
+        return
+    end
+    SecureHandlerExecute(bar.header, [[self:RunAttribute("ap-close"); self:RunAttribute("xiv-apply")]])
+end
+
+-- Applying temporary axes can itself emit a device event. Recheck the
+-- mapping only. The flyout spells and their action slots are unchanged.
+local devicePending
+local function refreshDevice()
+    if not bar.enabled or not wheel.ready then return end
+    if InCombatLockdown() then devicePending = true; return end
+    devicePending = nil
+    local h, index, value = bar.header, cameraIndex(), axisValue()
+    local withAxes = value == 1 or (value == 0 and not not canEnable())
+    local keysChanged = h:GetAttribute("ap-has-axis-keys") ~= withAxes or not h:GetAttribute("ap-nkeys")
+    local moved = h:GetAttribute("ap-stick") ~= index
+    if moved or keysChanged then
+        dismiss()
+        if moved then h:SetAttribute("ap-stick",index) end
+        if keysChanged then configureKeys(h,withAxes) end
     end
 end
 
 local function configure()
     local h = bar.header
     if not wheel.ready then setup(h) end
+    local active, source = h:GetAttribute("ap-wheel"), h:GetAttribute("ap-action")
+    local stillHere
     local updated = {}
-    eachGroup(function(id)
+    eachGroup(function(id,slot)
+        if id == active and slot == source then stillHere = true end
         if updated[id] then return end
         local ok,list = pcall(readGroup,id)
         if ok then updated[id] = list else bar.lastError = "Spell list: "..tostring(list) end
     end)
     if next(updated) and view.root and not wheel.frame then build() end
-    local active = h:GetAttribute("ap-wheel")
     if active then
         local before,after = lists[active],updated[active]
         for i = 1,8 do
             local a,b = before and before.slots[i],after and after.slots[i]
-            if not after or (a and a.spell) ~= (b and b.spell) then dismiss(); break end
+            if not stillHere or not after or (a and a.spell) ~= (b and b.spell) then dismiss(); break end
         end
     end
     for id in pairs(lists) do
@@ -519,19 +610,10 @@ local function configure()
         h:SetAttribute("ap-ready-"..id,true)
     end
     lists = updated
-    -- Prebuild the secure key list without enabling digital input.
-    -- ap-bind installs the keys only during our own grouped-spell wheel.
-    local value = axisValue()
-    local withAxes = value == 1 or (value == 0 and not not canEnable())
-    if h:GetAttribute("ap-has-axis-keys") ~= withAxes or not h:GetAttribute("ap-nkeys") then
-        configureKeys(h,withAxes)
-    else
-        local index = cameraIndex()
-        if h:GetAttribute("ap-stick") ~= index then h:SetAttribute("ap-stick",index) end
-    end
+    refreshDevice()
 end
 
-local pending,queued
+local pending
 function wheel.prepare()
     if not bar.enabled or not bar.header then return end
     if InCombatLockdown() then pending = true; return end
@@ -544,16 +626,15 @@ end
 local function refreshLater()
     if not bar.enabled then return end
     pending = true
-    if queued or InCombatLockdown() then return end
-    queued = true
-    C_Timer.After(0,function()
-        queued = nil
-        if pending then wheel.prepare() end
-    end)
+    bar.queueScan()
+end
+
+function wheel.flush()
+    if pending then wheel.prepare() end
 end
 
 function wheel.disable()
-    pending = nil
+    pending,devicePending = nil,nil
     dismiss()
     wheel.stop()
     syncAxes()
@@ -578,7 +659,7 @@ function wheel.report()
     if bar.lastError then app.say(bar.lastError) end
     if not bar.enabled or InCombatLockdown() or not GetActionInfo then return end
     local found = false
-    eachGroup(function(id,label,i)
+    eachGroup(function(id,_,label,i)
         found = true
         local name = app.ask(GetFlyoutInfo,id) or ("Flyout "..id)
         app.say(label.."  "..app.Pad.keyName(app.Pad.SLOT_KEYS[i]).."  "..name..(lists[id] and "" or "  (unavailable)"))
@@ -590,9 +671,11 @@ for _,event in ipairs({"PLAYER_ENTERING_WORLD","SPELL_FLYOUT_UPDATE","SPELLS_CHA
     app.on(event,refreshLater)
 end
 app.on("PLAYER_REGEN_ENABLED",function()
-    if pending then wheel.prepare() end
+    if dismissPending then dismiss() end
+    if devicePending then refreshDevice() end
     if owned or wheel.owner then syncAxes() end
 end)
+app.on("PLAYER_REGEN_DISABLED",dismiss)
 app.on("PLAYER_LEAVING_WORLD",dismiss)
 app.on("GAME_PAD_DISCONNECTED",dismiss)
 app.on("PLAYER_DEAD",dismiss)
@@ -600,5 +683,6 @@ app.on("PLAYER_LOGOUT",function()
     wheel.stop()
     if owned then syncAxes() end
 end)
-app.on("GAME_PAD_CONFIGS_CHANGED",refreshLater)
-app.on("GAME_PAD_CONNECTED",refreshLater)
+app.on("GAME_PAD_CONFIGS_CHANGED",refreshDevice)
+app.on("GAME_PAD_CONNECTED",refreshDevice)
+app.on("GAME_PAD_ACTIVE_CHANGED",refreshDevice)

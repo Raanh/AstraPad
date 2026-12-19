@@ -9,11 +9,7 @@ crossbar.SIDES = { "L", "R" }
 crossbar.PICK = { 5, 8, 6, 7, 1, 4, 2, 3 }
 crossbar.HOLD_TICKS = 3
 crossbar.WATCH_EVERY = 0.25
-crossbar.UNSTICK = [[
-    self:SetAttribute("xiv-strict", 1)
-    self:RunAttribute("xiv-sync")
-    self:SetAttribute("xiv-strict", nil)
-]]
+crossbar.UNSTICK = [[self:RunAttribute("xiv-sync", "watch")]]
 crossbar.STUCK_AFTER = 0.5
 crossbar.watchClock = 0
 crossbar.stuckSince = nil
@@ -164,6 +160,12 @@ local APPLY = [[
     if mode == "none" then
         return
     end
+    -- A state driver or a picker release can restore a held bar without
+    -- another trigger-down. Always give that bar a secure release check.
+    if mode ~= "PICK" and mode ~= self:GetAttribute("xiv-latch")
+        and self:GetAttribute("state-xivtick") ~= "tick" then
+        self:SetAttribute("state-xivtick", "tick")
+    end
     if self:GetAttribute("xiv-window") == 1 and self:GetAttribute("xiv-editing") ~= 1 and not PlayerInCombat() then
         return
     end
@@ -239,7 +241,7 @@ local APPLY = [[
         for v = 1, self:GetAttribute("xiv-nduty") or 0 do
             local key = self:GetAttribute("xiv-duty-key-" .. v)
             if key then
-                self:SetBindingClick(true, key, "ExtraActionButton1")
+                self:SetBindingClick(true, key, "AstraPadDuty")
             end
         end
     end
@@ -262,6 +264,7 @@ local APPLY = [[
 ]]
 
 local SYNC = [[
+    local reason = ...
     local cur = self:GetAttribute("xiv-mode") or "none"
     if cur == "PICK" then
         return
@@ -270,10 +273,28 @@ local SYNC = [[
     local rtIndex = self:GetAttribute("xiv-rt-index") or 0
     local pad = GetGamePadState()
     local held = pad and pad.buttons
+    -- A missing sample during a click says nothing about a release.
+    -- Keep the current slot and let the next secure tick check again.
+    if reason == "press" and not held then return end
     local mods = self:GetAttribute("xiv-mods") or "none"
-    local lt = (held and held[ltIndex]) or mods == "L" or mods == "LR"
-    local rt = (held and held[rtIndex]) or mods == "R" or mods == "LR"
+    local lt, rt = held and held[ltIndex], held and held[rtIndex]
     local latch = self:GetAttribute("xiv-latch")
+    -- Alt/Shift can lag behind both trigger-up events. Never add a
+    -- released trigger back to a known physical sample.
+    if not held or ltIndex == 0 or rtIndex == 0 then
+        if cur == "none" and not lt and not rt then return end
+        lt = lt or mods == "L" or mods == "LR"
+        rt = rt or mods == "R" or mods == "LR"
+    end
+    -- Allow one transient empty sample on a single held bar. Recheck
+    -- even if the corresponding modifier-up event never arrives.
+    if self:GetAttribute("xiv-release-wait") then
+        self:SetAttribute("xiv-release-wait", nil)
+    elseif reason == "tick" and not lt and not rt and mods ~= "none" and cur ~= latch
+        and cur ~= "none" and cur ~= "LR" and cur ~= "RL" then
+        self:SetAttribute("xiv-release-wait", 1)
+        return true
+    end
     local nextMode = cur
     if lt and rt and self:GetAttribute("xiv-lrbar") == 1 then
         if cur ~= "LR" and cur ~= "RL" then
@@ -288,7 +309,7 @@ local SYNC = [[
         if self:GetAttribute("xiv-activation") ~= "toggle" then
             nextMode = (lt and "L") or (rt and "R") or nextMode
         end
-    elseif self:GetAttribute("xiv-strict") == 1 and ltIndex > 0 and rtIndex > 0 and not lt and not rt
+    elseif reason and ltIndex > 0 and rtIndex > 0 and not lt and not rt
         and cur ~= "none" and cur ~= latch then
         nextMode = latch or "none"
     end
@@ -348,28 +369,34 @@ local TICK = [[
             again = true
         end
     end
-    self:SetAttribute("xiv-strict", 1)
-    self:RunAttribute("xiv-sync")
-    self:SetAttribute("xiv-strict", nil)
-    if again then
+    if self:RunAttribute("xiv-sync", "tick") or again then
         self:SetAttribute("state-xivtick", "tick")
     end
 ]]
 
+-- A swallowed trigger-up can precede the last modifier-up. The secure
+-- driver is still allowed to restore ordinary bindings in combat.
 local MODS = [[
     self:SetAttribute("xiv-mods", newstate)
-    self:RunAttribute("xiv-sync")
+    self:RunAttribute("xiv-sync", newstate == "none" and "release" or nil)
 ]]
 
 local FORM = [[
     self:SetAttribute("xiv-formset", (tonumber(newstate) or 0) % 10)
     local mode = self:GetAttribute("xiv-mode")
     if mode and mode ~= "none" and mode ~= "PICK" then
-        self:RunAttribute("xiv-apply")
+        self:RunAttribute("xiv-sync", "form")
+        if self:GetAttribute("xiv-mode") == mode then
+            self:RunAttribute("xiv-apply")
+        end
     end
 ]]
 
 local FIGHT = [[
+    if tonumber(newstate) == 1 and self:GetAttribute("ap-wheel") then
+        self:RunAttribute("ap-close")
+        self:RunAttribute("xiv-apply")
+    end
     if (newstate == 1 or newstate == "1") and self:GetAttribute("xiv-editing") == 1 then
         self:SetAttribute("xiv-editing", nil)
         self:RunAttribute("xiv-apply")
@@ -548,6 +575,15 @@ local TRIGGER = [[
     owner:RunAttribute("xiv-trigger", self:GetAttribute("xiv-side"), down)
 ]]
 
+-- Trigger shortcuts bypass the normal spell press. Consume the tap on
+-- down, even when both buttons are released before the first timer tick.
+local CHORD = [[
+    if down then
+        owner:SetAttribute("xiv-used-L", 1)
+        owner:SetAttribute("xiv-used-R", 1)
+    end
+]]
+
 local SETKEY = [[
     local h = owner
     if down and h:GetAttribute("ap-wheel") then
@@ -567,6 +603,7 @@ local SETKEY = [[
         return false
     end
     if cur ~= "PICK" and (lt or rt) and not editing and h:GetAttribute("xiv-target-cycle") == 1 then
+        ]] .. CHORD .. [[
         self:SetAttribute("useOnKeyDown", true)
         self:SetAttribute("macrotext", h:GetAttribute("xiv-target-next"))
         self:SetAttribute("type", down and "macro" or nil)
@@ -686,17 +723,34 @@ local PICK = [[
 
 local PRESS = [[
     if down then
+        owner:RunAttribute("xiv-sync", "press")
+        -- Clearing an override does not cancel the click already in flight.
+        local mode = owner:GetAttribute("xiv-mode")
+        if mode == "none" or mode == "PICK" then return false end
         owner:SetAttribute("xiv-used-L", 1)
         owner:SetAttribute("xiv-used-R", 1)
-        owner:RunAttribute("xiv-sync")
         local remap = nil
         local action = self:GetAttribute("action")
         if action then
             local kind, id = GetActionInfo(action)
+            -- SYNC can change the slot before a second trigger click arrives.
+            -- Frame handles do not survive RunAttribute arguments. Keep
+            -- the button here and exchange only the action and unit values.
+            local party = owner:GetFrameRef("party")
+            local unit
+            if party and (party:GetAttribute("xiv-pick") or party:GetAttribute("xiv-stale")) then
+                unit = party:RunAttribute("xiv-route", kind, id)
+                if unit == false then return false end
+            end
+            if unit or self:GetAttribute("unit") then
+                self:SetAttribute("unit", unit)
+                self:SetAttribute("checkselfcast", not unit)
+                self:SetAttribute("checkfocuscast", not unit)
+                self:SetAttribute("checkmouseovercast", not unit)
+            end
             if kind == "flyout" then
                 -- A group is never a cast or a delegated native popup click.
                 if id and owner:GetAttribute("ap-ready-" .. id) then
-                    local mode = owner:GetAttribute("xiv-mode")
                     owner:RunAttribute("ap-open", id, action, self:GetAttribute("ap-index"), mode)
                     if owner:GetAttribute("xiv-wxonce") == 1 and (mode == "WXL" or mode == "WXR") then
                         owner:RunAttribute("xiv-finish", mode)
@@ -711,7 +765,6 @@ local PRESS = [[
                 owner:GetFrameRef("xiv-cast"):SetAttribute("action", action)
             end
         end
-        local mode = owner:GetAttribute("xiv-mode")
         if owner:GetAttribute("xiv-wxonce") == 1 and (mode == "WXL" or mode == "WXR") then
             return remap, mode
         end
@@ -906,7 +959,22 @@ function crossbar.hasAction(action)
     if has == nil then
         has = call(rawget(_G, "HasAction"), action)
     end
-    return has and not xiv.isSecret(has) and true or false
+    return not xiv.isSecret(has) and has and true or false
+end
+
+-- Distinguish an empty slot (nil) from an unreadable one (false). Never
+-- infer that an action disappeared just because the API is unavailable.
+function crossbar.actionInfo(action)
+    if not action or type(GetActionInfo) ~= "function" then return false end
+    local ok, kind, id, subType = pcall(GetActionInfo, action)
+    if not ok or xiv.isSecret(kind) or xiv.isSecret(id) or xiv.isSecret(subType) then return false end
+    if kind == nil then return nil end
+    local text
+    if kind == "macro" and type(GetActionText) == "function" then
+        ok, text = pcall(GetActionText, action)
+        if not ok or xiv.isSecret(text) then return false end
+    end
+    return kind, id, subType, text
 end
 
 function crossbar.pickupEntry(entry)
@@ -930,20 +998,20 @@ function crossbar.pickupEntry(entry)
     end
 end
 
+-- Some successful cursor APIs return nothing. The editor also verifies
+-- the slot and cursor before committing the next step of a swap.
+local function editCall(fn, action)
+    if InCombatLockdown() or type(fn) ~= "function" then return false end
+    local ok, result = pcall(fn, action)
+    return ok and not xiv.isSecret(result) and result ~= false
+end
+
 function crossbar.place(action)
-    local place = rawget(_G, "PlaceAction")
-    if type(place) == "function" then
-        call(place, action)
-        return
-    end
-    local api = rawget(_G, "C_ActionBar")
-    if api then
-        call(api.PutActionInSlot, action)
-    end
+    return editCall(PlaceAction or (C_ActionBar and C_ActionBar.PutActionInSlot), action)
 end
 
 function crossbar.pickup(action)
-    call(rawget(_G, "PickupAction"), action)
+    return editCall(PickupAction, action)
 end
 
 function crossbar.state()
@@ -1067,7 +1135,7 @@ local function watchStuck(self, elapsed)
             .. " lt#" .. tostring(header:GetAttribute("xiv-lt-index")) .. " rt#" .. tostring(header:GetAttribute("xiv-rt-index"))
             .. " window=" .. tostring(header:GetAttribute("xiv-window")) .. " fight=" .. tostring(InCombatLockdown()))
     end
-    if not InCombatLockdown() and (header:GetAttribute("xiv-mods") or "none") == "none"
+    if not InCombatLockdown()
         and (header:GetAttribute("xiv-lt-index") or 0) > 0 and (header:GetAttribute("xiv-rt-index") or 0) > 0 then
         crossbar.stuckSince = nil
         SecureHandlerExecute(header, crossbar.UNSTICK)
@@ -1101,7 +1169,7 @@ local function logAttribute(name, value)
 end
 
 local function onAttribute(_, name, value)
-    if (name == "ap-wheel" or name == "ap-choice") and xiv.SpellWheel then
+    if (name == "ap-wheel" or name == "ap-choice" or name == "ap-denied") and xiv.SpellWheel then
         xiv.SpellWheel.changed(name, value)
         return
     end
@@ -1210,6 +1278,12 @@ function crossbar.build()
     end
     local setKey = makeButton("AstraPadSetKey", header, SETKEY)
     setKey:SetAttribute("useOnKeyDown", false)
+    -- Keep all wrappers on our own buttons. Delegate to the game's real
+    -- extra action and leave its original click scripts untouched.
+    local duty = makeButton("AstraPadDuty", header, CHORD)
+    duty:SetAttribute("type", "click")
+    duty:SetAttribute("useOnKeyDown", true)
+    crossbar.duty = duty
     makeButton("AstraPadLayerKey", header, LAYER_KEY)
     CreateFrame("Button", "AstraPadShortcutIdle", header, "SecureActionButtonTemplate")
     for _, step in ipairs(crossbar.STEPS) do
@@ -1290,21 +1364,29 @@ end
 -- Moves, swaps and rank changes can report several slots in the same frame.
 -- Re-read the final contents once. A full configure may have done it already.
 local function flushCycle()
-    if cyclePending and crossbar.enabled and not InCombatLockdown() then
+    if not crossbar.enabled or InCombatLockdown() then return end
+    if cyclePending then
         crossbar.configureCycle()
         if xiv.SpellWheel then xiv.SpellWheel.prepare() end
+    elseif xiv.SpellWheel then
+        xiv.SpellWheel.flush()
     end
 end
 
-local function slotsChanged()
-    if not crossbar.enabled then return end
-    cyclePending = true
+-- Slot and spell changes can arrive in either order in the same frame.
+function crossbar.queueScan()
     if cycleQueued or InCombatLockdown() then return end
     cycleQueued = true
     C_Timer.After(0, function()
         cycleQueued = nil
         flushCycle()
     end)
+end
+
+local function slotsChanged()
+    if not crossbar.enabled then return end
+    cyclePending = true
+    crossbar.queueScan()
 end
 
 function crossbar.tapMacro()
@@ -1362,6 +1444,16 @@ local function writeIndices(header)
     writeChanged(header, "xiv-rt-index", xiv.Pad.index(xiv.Pad.RIGHT_TRIGGER) or 0)
     writeChanged(header, "xiv-r1-index", xiv.Pad.index(xiv.Pad.SET_KEY) or 0)
     writeChanged(header, "xiv-l1-index", xiv.Pad.index(xiv.Keybinds.LAYER_MOD) or 0)
+    -- A disconnect can erase the index before the recovery tick. End
+    -- the picker without treating device loss as a tap or advancing sets.
+    local mode = header:GetAttribute("xiv-mode")
+    if mode == "PICK" and header:GetAttribute("xiv-r1-index") == 0 then
+        SecureHandlerExecute(header, [[self:RunAttribute("xiv-unpick")]])
+    elseif mode and mode ~= "none" and mode ~= header:GetAttribute("xiv-latch")
+        and header:GetAttribute("state-xivtick") ~= "tick" then
+        -- A press with no mapped index may have exhausted its last tick.
+        header:SetAttribute("state-xivtick", "tick")
+    end
 end
 
 function crossbar.configure()
@@ -1423,6 +1515,13 @@ function crossbar.configure()
     for _, entry in ipairs(crossbar.triggerChords()) do
         local kind, target = xiv.Keybinds.prepare(entry.action)
         if kind then
+            if entry.action.macro and kind == "click" then
+                local button = _G[target]
+                if not button:GetAttribute("xiv-consumes-trigger") then
+                    SecureHandlerWrapScript(button, "OnClick", header, CHORD)
+                    button:SetAttribute("xiv-consumes-trigger", true)
+                end
+            end
             for _, key in ipairs(xiv.Pad.variants(entry.key)) do
                 ntc = ntc + 1
                 header:SetAttribute("xiv-tc-key-" .. ntc, key)
@@ -1437,7 +1536,9 @@ function crossbar.configure()
         header:SetAttribute("xiv-duty-key-" .. v, name)
     end
     header:SetAttribute("xiv-nduty", #duty)
-    header:SetAttribute("xiv-duty", (xiv.setting("xhbDuty") and xiv.Pad.DUTY_KEY ~= "" and rawget(_G, "ExtraActionButton1")) and 1 or 0)
+    local extra = rawget(_G, "ExtraActionButton1")
+    crossbar.duty:SetAttribute("clickbutton", extra)
+    header:SetAttribute("xiv-duty", (xiv.setting("xhbDuty") and xiv.Pad.DUTY_KEY ~= "" and extra) and 1 or 0)
     local editKeys = xiv.Pad.variants(xiv.Pad.EDIT_KEY)
     for v, name in ipairs(editKeys) do
         header:SetAttribute("xiv-edit-key-" .. v, name)
@@ -1518,9 +1619,120 @@ function crossbar.watchEditor()
     crossbar.editorWatched = true
 end
 
+-- Like XIV Forever, resolve normal actions by their WoW button names. The
+-- hidden PageUnit can still have an expanded page selected after a release.
+-- Keep a separate binding owner below the party, editor and held bar. Clearing
+-- a trigger override then exposes the normal action even during combat.
+local NORMAL_FACES = [[
+    self:ClearBindings()
+    if not self:GetAttribute("ap-enabled") then return end
+    for i = 1, 3 do
+        if self:GetAttribute("ap-page-" .. i) then return end
+    end
+    for i = 1, 4 do
+        local key = "PAD" .. i
+        local button = self:GetAttribute(key)
+        if button then self:SetBindingClick(true, key, button) end
+    end
+    -- On a native page hide, restore the same priority order as a binding
+    -- commit. A shoulder may come up while a trigger is still held.
+    if ... then
+        local bar = self:GetFrameRef("bar")
+        local party = bar:GetFrameRef("party")
+        if party and party:GetAttribute("xiv-pick") then party:RunAttribute("xiv-bind-pick") end
+        if bar:GetAttribute("xiv-mode") ~= "none" or bar:GetAttribute("ap-wheel") then
+            bar:RunAttribute("xiv-apply")
+        end
+    end
+]]
+
+local faceOwner, faceKeys, pages, facePending = nil, {}, {}, nil
+local function watchShoulders(bars)
+    -- A physical L1 can select the friendly page without ever sending a
+    -- keyboard modifier. Yield to WoW for the duration of each native page.
+    local changed
+    for i, name in ipairs({"friendlyTargetingBar", "hostileTargetingBar", "shortcutsBar"}) do
+        local page = bars[name]
+        local button = page and call(page.GetActionButtonByIndex, page, crossbar.SLOTS)
+        if button and not pages[i] and button.IsVisible and not xiv.ask(button.IsForbidden, button) then
+            local flag = "ap-page-" .. i
+            SecureHandlerWrapScript(button, "OnShow", faceOwner,
+                'owner:SetAttribute("' .. flag .. '", 1) owner:ClearBindings()')
+            SecureHandlerWrapScript(button, "OnHide", faceOwner,
+                'owner:SetAttribute("' .. flag .. '", nil) owner:RunAttribute("ap-normal", true)')
+            faceOwner:SetAttribute(flag, button:IsVisible() and 1 or nil)
+            pages[i], changed = button, true
+        end
+    end
+    return changed
+end
+
+local function readFaces()
+    facePending = nil
+    local frame = rawget(_G, "GamepadMainActionBarFrame")
+    local bars = frame and frame.PageUnit and frame.PageUnit.actionBars
+    local top = bars and bars.topBar
+    local keys, changed = {}, nil
+    if top and GetBindingKey then
+        for i = 1, crossbar.SLOTS do
+            local button = call(top.GetActionButtonByIndex, top, i)
+            local target = button and xiv.ask(button.GetName, button)
+            if type(target) == "string" and target ~= "" then
+                for _, key in ipairs({GetBindingKey("GAMEPADACTIONBUTTON" .. i)}) do
+                    if type(key) == "string" and key:match("^PAD[1-4]$") then
+                        keys[key] = target
+                    end
+                end
+            end
+        end
+    end
+    if next(keys) then
+        if not faceOwner then
+            faceOwner = CreateFrame("Frame", "AstraPadNormalFaces", UIParent, "SecureHandlerBaseTemplate")
+            faceOwner:SetFrameRef("bar", crossbar.header)
+            faceOwner:SetAttribute("ap-normal", NORMAL_FACES)
+        end
+        changed = watchShoulders(bars)
+    end
+    local previous = faceKeys
+    faceKeys = keys
+    for i = 1, 4 do
+        local key = "PAD" .. i
+        if previous[key] ~= keys[key] then return true end
+    end
+    return changed
+end
+
+local function syncFaces(game)
+    if not faceOwner then return end
+    local enabled = crossbar.enabled and next(faceKeys) and not (xiv.Binds.observedFocus
+        or xiv.Binds.observedBook or xiv.Binds.observedWheel or crossbar.editorShown()
+        or (xiv.Options and xiv.Options.open) or (xiv.CrossbarEdit and xiv.CrossbarEdit.active))
+    writeChanged(faceOwner, "ap-enabled", enabled and 1 or nil)
+    for i = 1, 4 do
+        local key = "PAD" .. i
+        writeChanged(faceOwner, key, enabled and not game[key] and faceKeys[key] or nil)
+    end
+    SecureHandlerExecute(faceOwner, [[self:RunAttribute("ap-normal")]])
+end
+xiv.Binds.onCommit(syncFaces)
+
+-- A short last line is easier to capture than the full binding stack.
+function crossbar.faceStatus()
+    local function destination(key)
+        local binding = xiv.ask(GetBindingAction, key, true)
+        if not binding or binding == "" then return "unbound" end
+        local button = binding:match("^CLICK (.-):")
+        if button and button == faceKeys[key] then return "normal" end
+        return button or binding
+    end
+    return "Mode " .. crossbar.state().mode .. "  |  WoW " .. nativeBar()
+        .. xiv.Pad.prompt("  |  {PAD1} ") .. destination("PAD1")
+        .. xiv.Pad.prompt("  |  {PAD3} ") .. destination("PAD3")
+end
+
 function crossbar.claim()
-    -- Leave ordinary face buttons and targeting bars to the game's stack.
-    -- Only AstraPad's own secure frames need to change bindings.
+    readFaces()
     crossbar.watchEditor()
     local keys = {}
     for _, field in ipairs(xiv.Pad.TRIGGER_FIELDS) do
@@ -1530,20 +1742,14 @@ function crossbar.claim()
             end
         end
     end
-    if crossbar.editorShown() then
-        xiv.Binds.release("xhb-triggers")
-    else
-        xiv.Binds.claim("xhb-triggers", keys, false, true)
+    local setKeys
+    if xiv.setting("xhbSetChange") and xiv.Pad.SET_KEY ~= "" then
+        setKeys = {}
+        for _, key in ipairs(xiv.Pad.allVariants(xiv.Pad.SET_KEY)) do
+            setKeys[key] = "AstraPadSetKey"
+        end
     end
-    if not xiv.setting("xhbSetChange") or xiv.Pad.SET_KEY == "" then
-        xiv.Binds.release("xhb-setkey")
-        crossbar.guardKeys(keys)
-        return
-    end
-    local setKeys = {}
-    for _, key in ipairs(xiv.Pad.allVariants(xiv.Pad.SET_KEY)) do
-        setKeys[key] = "AstraPadSetKey"
-    end
+    xiv.Binds.setClaim("xhb-triggers", not crossbar.editorShown() and keys or nil, false, true)
     xiv.Binds.claim("xhb-setkey", setKeys, true)
     crossbar.guardKeys(keys, setKeys)
 end
@@ -1560,10 +1766,11 @@ function crossbar.setWindow(game)
         end
     end
     local value = owned and 1 or nil
-    if header:GetAttribute("xiv-window") == value then
+    if header:GetAttribute("xiv-window") ~= value then
+        header:SetAttribute("xiv-window", value)
+    elseif header:GetAttribute("xiv-mode") == "none" and not header:GetAttribute("ap-wheel") then
         return
     end
-    header:SetAttribute("xiv-window", value)
     SecureHandlerExecute(header, [[
         if self:GetAttribute("xiv-window") and self:GetAttribute("xiv-mode") == "PICK"
             and self:GetAttribute("xiv-editing") ~= 1 then
@@ -1617,10 +1824,13 @@ function crossbar.disable()
     end
     crossbar.wanted = nil
     crossbar.enabled = false
+    if faceOwner then
+        faceOwner:SetAttribute("ap-enabled", nil)
+        ClearOverrideBindings(faceOwner)
+    end
     if xiv.SpellWheel then xiv.SpellWheel.disable() end
-    cyclePending, devicePending = nil, nil
-    xiv.Binds.release("xhb-triggers")
-    xiv.Binds.release("xhb-setkey")
+    cyclePending, devicePending, facePending = nil, nil, nil
+    xiv.Binds.release("xhb-triggers", "xhb-setkey")
     if crossbar.header then
         crossbar.header:SetAttribute("xiv-latch", nil)
         crossbar.header:SetAttribute("xiv-layer-on", nil)
@@ -1647,7 +1857,6 @@ function crossbar.refresh()
     crossbar.wanted = nil
     crossbar.configure()
     if xiv.SpellWheel then xiv.SpellWheel.prepare() end
-    SecureHandlerExecute(crossbar.header, [[self:RunAttribute("xiv-apply")]])
     crossbar.claim()
     crossbar.notify()
     return true
@@ -1695,13 +1904,7 @@ function crossbar.describe()
     return lines
 end
 
-xiv.Binds.onCommit(function(game)
-    crossbar.setWindow(game)
-    local header = crossbar.header
-    if crossbar.enabled and header and (header:GetAttribute("xiv-mode") ~= "none" or header:GetAttribute("ap-wheel")) then
-        SecureHandlerExecute(header, [[self:RunAttribute("xiv-apply")]])
-    end
-end)
+xiv.Binds.onCommit(crossbar.setWindow, true)
 
 xiv.on("PLAYER_LOGIN", function()
     if xiv.setting("crossbar") then
@@ -1709,10 +1912,17 @@ xiv.on("PLAYER_LOGIN", function()
     end
 end)
 
--- Pad.lua invalidates its physical index cache before these handlers run,
--- even for a manually selected glyph style. Only emulated modifier changes
--- need a full rebuild. Remapping LB changes D-pad variants but leaves the
--- driver for the two triggers unchanged.
+local function bindingsChanged()
+    if not crossbar.enabled then return end
+    if InCombatLockdown() then
+        facePending = true
+        return
+    end
+    if readFaces() then xiv.Binds.commit() end
+end
+
+-- Pad.lua invalidates its physical index cache before these handlers run.
+-- Reconnecting can also change the game's bindings for the normal buttons.
 local function deviceChanged()
     if not crossbar.enabled then return end
     if InCombatLockdown() then
@@ -1721,6 +1931,7 @@ local function deviceChanged()
         crossbar.refresh()
     else
         writeIndices(crossbar.header)
+        bindingsChanged()
     end
 end
 
@@ -1740,6 +1951,7 @@ xiv.on("PLAYER_REGEN_ENABLED", function()
         xiv.Pad.forget()
         deviceChanged()
     end
+    if facePending then bindingsChanged() end
     flushCycle()
 end)
 
@@ -1748,6 +1960,7 @@ local function formListChanged()
 end
 xiv.on("UPDATE_SHAPESHIFT_FORMS", formListChanged)
 xiv.on("PLAYER_ENTERING_WORLD", formListChanged)
+xiv.on("PLAYER_ENTERING_WORLD", bindingsChanged)
 
 xiv.on("CVAR_UPDATE", function(_, name)
     if type(name) == "string" and name:lower():gsub("_", ""):find("^gamepademulate") then
@@ -1757,6 +1970,7 @@ xiv.on("CVAR_UPDATE", function(_, name)
 end)
 
 xiv.on("UPDATE_BINDINGS", function()
+    bindingsChanged()
     local header = crossbar.header
     if header and not InCombatLockdown() then
         header:SetAttribute("xiv-r1-tap", crossbar.tapFor(xiv.Controls.tapOf(xiv.Pad.SET_KEY)))

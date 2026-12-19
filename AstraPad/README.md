@@ -1,4 +1,4 @@
-# AstraPad 0.5.3
+# AstraPad 1.0.0
 
 A standalone controller hotbar for WoW Forever. Keep an enemy targeted, select an ally with the D-pad and cast repeated direct heals on that ally. The main hotbar has eight sets, two configurable double taps and two ordered trigger combinations.
 
@@ -50,7 +50,7 @@ Type **`/apad`** out of combat. With the controller, hold LT or RT, press Back/V
 - **Layout → Xross spread** moves the upper groups outward. The default is 105. Lower the value for a closer fit. Both controls leave the single-line row and action slots alone.
 - For one upper diamond per trigger, use **Triggers → Double-tap buttons → Face only**. Switching to Face only keeps the outer diamond in place on both sides. All eight remains the default. Face only excludes D-pad actions from the double taps while keeping the slots intact.
 
-**Spell and item names** are off by default above held bars. To restore them, use **Hotbar → Spell and item names**. Icons, stack counts, cooldowns, button hints and the selected name inside the slot editor stay available.
+**Hotbar icons** show stack counts, cooldowns and optional button hints. The slot editor shows the name of the selected spell or item.
 
 ## Upper-left gamepad guide
 
@@ -77,6 +77,8 @@ Open the spellbook in Gamepad mode with the triggers released and the hotbar unl
 
 For a first test, open with Y and back out with B before moving any spells. Changes to WoW slots persist after disabling the addon. Check `/apad status` before editing sets 4–8.
 
+If a selected slot changes before you confirm, AstraPad cancels the edit. If placement fails, check both slots and the cursor. Return any held action to a safe empty slot before retrying.
+
 ## Solo test
 
 Type `/apad test` while solo and out of combat. With triggers released, tap down twice. Selection should move from you to the first sample teammate. Try up, down and B. Repeat the command to close the preview. Sample rows do not receive real spells.
@@ -93,7 +95,20 @@ Open `/apad frames` or **Options → AddOns → AstraPad → Party**. These opti
 
 Role sorting uses WoW's assigned roles. Unassigned players follow DPS, and teammates with the same role keep their group order. Role changes during combat wait until the fight ends. Changing the order keeps an existing selection on the same unit.
 
-Set **Frame width** from 220 to 380 and **Frame height** from 36 to 64. The defaults are 252 × 40. **Row gap** adds 0–24 pixels between frames. **Layout → Party scale** scales the whole list. **Reset layout** restores dimensions, gap, positions and scale while keeping your party order.
+**Frame shape** defaults to **Rows**. Set **Row width** from 220 to 380 and **Row height** from 36 to 64. The defaults are 252 × 40. **Square** stacks five compact health frames in the same order. **Square size** starts at 84 and ranges from 72 to 100. Switching shapes preserves both sets of dimensions.
+
+**Row gap** adds 0–24 pixels between frames. **Layout → Party scale** scales the whole list. **Reset layout** restores rows, dimensions, gap, positions and scale while keeping your party order.
+
+For a healer setup, try these settings together in **Party**.
+
+| Setting | Choose | What you see |
+|---|---|---|
+| Status effects | All | Both filtered groups beside each teammate, with debuffs first |
+| Buffs | My HoTs | Your Renew, Rejuvenation, Regrowth, Wild Growth, Lifebloom and Riptide |
+| Debuffs | I can dispel | Harmful effects WoW flags as removable by your character |
+| Soft target outline | Gold | A bright outline with a dark inner edge on compact frames. An extra stripe marks a matching hard target. |
+
+**My HoTs** uses a list of supported spell ranks. Choose **My buffs** (default) to include your other effects or **Everyone** to include other players’ buffs. **I can dispel** relies on WoW’s filter and may miss dispels granted by talents. **All debuffs** (default) shows harmful effects regardless of your dispel abilities. Each group displays up to five icons.
 
 ## First party test
 
@@ -101,7 +116,7 @@ Target an enemy. Release both triggers and tap the D-pad up or down. The first t
 
 Try stepping out of healing range. When WoW reports that your ally is too far away, an otherwise usable direct heal turns red. Moving back into range clears the red tint. The sample party cannot provide live range feedback.
 
-A roster change can clear selection. If somebody replaces a teammate in the same slot during combat, recheck the highlighted row before healing. The full raid uses WoW's raid frames.
+During combat a party refresh can clear a teammate’s selection, even if the group size stayed the same. Check the outline and use ↑ or ↓ to select the intended ally again. When a selection expires, AstraPad cancels the next direct heal or helpful item unless you reselect first. It reports the cancellation in chat. The full raid uses WoW's raid frames.
 
 ## Confirming a party target
 
@@ -142,7 +157,7 @@ Each side has eight slots on the four face buttons and the four D-pad directions
 
 **Spell wheel.** Assign the whole Summon Demon group from the spellbook to a crossbar slot. Press the trigger and slot button to open the wheel over that slot. Point the right stick at a demon, then let it return to center to cast. If the wheel stays open, press **Cross / A** to confirm the highlighted spell. You can also use **D-pad left or right** to cycle through learned spells. **Circle / B** cancels. An individual summon still casts directly. WoW handles the native class wheels.
 
-Only an open AstraPad spell wheel requests temporary stick buttons. If you open it during combat and these buttons are unavailable, aim or cycle with the D-pad and use **Cross / A** to confirm. If combat begins while the wheel is open, AstraPad releases the temporary setting once combat ends.
+The custom spell wheel opens **outside combat only**. Combat closes it without casting. Keep individual summons on the bar for use during a fight. Native class and pet wheels remain available. If combat starts while AstraPad has temporary stick buttons enabled, restoring the original setting must wait until combat ends. Native stick selection may be affected in that interval.
 
 **Class wheels.** Choose **Hotbar → Class wheels → AstraPad icons** to show the shortcuts available to your character. Their frames match your crossbar, including the action bar style in a mixed EllesmereUI profile or AstraPad’s Starlight style.
 

@@ -101,11 +101,23 @@ function Frame:SetDurationText(timer, options)
     assert(timer and options.textFormat)
     timers = timers + 1
 end
-function Frame:AddAuraGroup(_, _, options) options.initializeFrame(region()) end
+function Frame:AddAuraGroup(key, filter, options)
+    assert(not combat)
+    self.groups = self.groups or {}
+    assert(not self.groups[key], "Duplicate aura group "..key)
+    self.groups[key] = {filter=filter, candidates=options.candidateFilters, enabled=true,
+        max=options.maxFrameCount, layout=options.layout}
+    options.initializeFrame(region())
+end
+function Frame:SetAuraGroupEnabled(key, on) self.groups[key].enabled = on end
+function Frame:SetAuraGroupFilterString(key, filter) self.groups[key].filter = filter end
+function Frame:SetAuraGroupMaxFrameCount(key, max) self.groups[key].max = max end
+function Frame:SetAuraGroupLayout(key, layout) self.groups[key].layout = layout end
 function Frame:RegisterEvent(event)
     assert(not handlers[event], "Duplicate event registration " .. event)
     handlers[event] = self
 end
+function Frame:UnregisterEvent(event) self.unregistered = event end
 function Frame:SetScript(name, f) self.scripts[name] = f end
 Frame.HookScript = Frame.SetScript
 local function fire(event, ...)
@@ -116,7 +128,7 @@ end
 -- The combat test covers crossbar routing. Only run party snippets here.
 local function snippet(body)
     local compile = loadstring or load
-    return assert(compile("return function(self, owner, down)\n" .. body .. "\nend"))()
+    return assert(compile("return function(self, owner, down, ...)\n" .. body .. "\nend"))()
 end
 function Frame:SetAttribute(key, value)
     local changed = self.attr[key] ~= value
@@ -128,7 +140,7 @@ end
 function Frame:GetAttribute(key) return self.attr[key] end
 function Frame:SetFrameRef(key, value) self.refs[key] = value end
 function Frame:GetFrameRef(key) return self.refs[key] end
-function Frame:RunAttribute(key) return snippet(assert(self.attr[key]))(self) end
+function Frame:RunAttribute(key, ...) return snippet(assert(self.attr[key]))(self, nil, nil, ...) end
 function Frame:ClearBindings() self.bindings = {} end
 function Frame:SetBindingClick(_, key, name) self.bindings[key] = name end
 ClearOverrideBindings = Frame.ClearBindings
@@ -188,7 +200,11 @@ for name in ([[
 Frame.GetCountdownFontString = region
 function Frame:GetAlpha() return self.alpha or 1 end
 function Frame:IsShown() return self.shown ~= false end
-function Frame:IsVisible() return self:IsShown() and (not self.parent or self.parent:IsVisible()) end
+function Frame:IsVisible()
+    if self == AstraPadPartyList and self.visibility then return evaluate(self.visibility) == "show" end
+    if self.watched and not UnitExists(self:GetAttribute("unit")) then return false end
+    return self:IsShown() and (not self.parent or self.parent:IsVisible())
+end
 function Frame:GetWidth() return self.width or 1920 end
 function Frame:GetText() return self.text end
 function Frame:GetStringWidth() return 6 * #tostring(self.text or "") end
@@ -364,8 +380,129 @@ raid = false
 assert(list.rows[2].name.fs.text == "party1" and list.rows[2].watched)
 assert(list.rows[5]:GetAttribute("unit") == "party4")
 assert(timers >= 10, "The five rows must each initialize a buff and debuff timer")
+assert(not list.rows[1].statuses.groups.hots, "HoT group should be lazy on the default profile")
 app.Appearance.refresh()
 print("PASS: live party rows, status timers, appearance, party and raid visibility rules")
+
+do
+    local oldHealth, oldFormat, oldStyle = UnitHealth, Frame.SetFormattedText, app.setting("style")
+    local reads, writes, auras = 0, 0, 0
+    local row = list.rows[2]
+    local function flush()
+        for _, entry in ipairs(list.rows) do
+            local body = entry.body
+            if body.scripts.OnUpdate then body.scripts.OnUpdate(body) end
+            assert(not body.scripts.OnUpdate, "party row kept polling after paint")
+        end
+    end
+    local function healthBurst(body)
+        for _, event in ipairs(list.HEALTH_EVENTS) do
+            body.scripts.OnEvent(body, event, body.row.unit)
+        end
+    end
+    flush()
+    function UnitHealth(unit) reads = reads + 1 return oldHealth(unit) end
+    function Frame:SetFormattedText(fmt, value)
+        writes = writes + 1
+        oldFormat(self, fmt, value)
+    end
+    for _, entry in ipairs(list.rows) do
+        function entry.statuses:UpdateAllAuras() auras = auras + 1 end
+    end
+    for _, style in ipairs({"modern","xiv"}) do
+        app.store("style", style)
+        list.restyle()
+        reads, writes, auras = 0, 0, 0
+        healthBurst(row.body)
+        assert(reads == 0 and writes == 0)
+        flush()
+        assert(reads == 1 and writes == (style == "modern" and 1 or 17) and auras == 0)
+    end
+    reads, auras = 0, 0
+    healthBurst(row.body)
+    for i=1,20 do fire("GROUP_ROSTER_UPDATE") end
+    healthBurst(list.rows[1].body)
+    assert(reads == 0 and auras == 0)
+    flush()
+    assert(reads == 3 and auras == 3, "one full paint per live row")
+    reads, auras = 0, 0
+    fire("PLAYER_ENTERING_WORLD")
+    flush()
+    assert(reads == 3, "entered world with duplicate party repaints")
+    reads, auras = 0, 0
+    local own = list.rows[1].body
+    healthBurst(own)
+    for _, mode in ipairs({"raid","solo"}) do
+        raid, grouped = mode == "raid", mode == "raid"
+        own.scripts.OnHide(own)
+        fire("GROUP_ROSTER_UPDATE")
+        for i=1,5 do healthBurst(own) end
+        flush()
+        assert(reads == 0 and auras == 0 and not own.scripts.OnUpdate)
+    end
+    grouped = true
+    own.scripts.OnShow(own)
+    assert(reads == 1 and auras == 1, "show must catch up health and auras even without another event")
+    local oldGUID, oldName = UnitGUID, UnitName
+    function UnitGUID(unit) return unit == "party1" and "new-player" or oldGUID(unit) end
+    function UnitName(unit) return unit == "party1" and "NewPlayer" or oldName(unit) end
+    fire("GROUP_ROSTER_UPDATE")
+    assert(row.name.fs.text == "NewPlayer" and reads == 2 and auras == 2, "visible replacement repaints immediately")
+    flush()
+    UnitGUID, UnitName = oldGUID, oldName
+    fire("GROUP_ROSTER_UPDATE")
+    flush()
+    UnitHealth, Frame.SetFormattedText = oldHealth, oldFormat
+    for _, entry in ipairs(list.rows) do entry.statuses.UpdateAllAuras = nil end
+    app.store("style", oldStyle)
+    list.restyle()
+    print("PASS: coalesced party health and roster updates, no hidden reads, full repaint on show, single world layout")
+end
+
+do
+    -- Simulate Blizzard running the secure child's refreshUnitChange for
+    -- the same occupied group token, including when its person changed.
+    local watch = assert(nav.rosterWatch)
+    assert(watch.unregistered == "UNIT_NAME_UPDATE" and watch:GetAttribute("unitsPerColumn") == 1)
+    local child = CreateFrame("Frame", nil, watch, watch:GetAttribute("template"))
+    snippet(watch:GetAttribute("initialConfigFunction"))(child)
+    child:SetAttribute("unit", "player")
+    press("PADDDOWN")
+    press("PADDDOWN")
+    child:RunAttribute("refreshUnitChange")
+    assert(nav.pick() == "party1", "out of combat checks the actual roster")
+    combat = true
+    nav.header:SetAttribute("state-astrafight", "fight")
+    child:RunAttribute("refreshUnitChange")
+    assert(not nav.pick() and not nav.header.bindings.PAD2 and nav.header:GetAttribute("xiv-stale"))
+    press("PADDDOWN")
+    child:RunAttribute("refreshUnitChange")
+    assert(nav.pick() == "player" and not nav.header:GetAttribute("xiv-stale"))
+    press("PAD2")
+    press("PADDDOWN")
+    press("PADDDOWN")
+    local exists, say, helpful = UnitExists, app.say, IsSpellHelpful
+    local messages = 0
+    function UnitExists(unit) return unit ~= "party1" and exists(unit) end
+    function app.say(text)
+        assert(text:find("Party selection expired"))
+        messages = messages + 1
+    end
+    IsSpellHelpful = yes
+    AstraPadNavConfirm.press()
+    assert(not nav.pick() and nav.header:GetAttribute("xiv-stale") and messages == 0)
+    assert(nav.header:RunAttribute("xiv-route", "spell", 100) == false)
+    assert(messages == 1 and not nav.header:GetAttribute("xiv-stale"))
+    assert(nav.header:RunAttribute("xiv-route", "spell", 100) == nil)
+    press("PADDDOWN")
+    assert(nav.header:RunAttribute("xiv-route", "spell", 100) == "player")
+    press("PAD2")
+    assert(messages == 1)
+    UnitExists, app.say, IsSpellHelpful = exists, say, helpful
+    combat = false
+    nav.header:SetAttribute("state-astrafight", "idle")
+    print("PASS: secure group refresh invalidates teammate picks in combat and preserves player selection")
+end
 
 local marks = party.marks[party.own[2].frame]
 press("PADDDOWN")
@@ -400,6 +537,13 @@ do
             assert(mark:IsShown() == (kind == wanted))
             assert(mark.plate:IsShown() == not list.flat)
             assert(#mark.outline == (kind == "both" and 5 or 4))
+            assert(mark:GetParent() == tile and tile:GetParent() == list.rows[1], "range fade must not dim the selection")
+            if kind ~= "hard" then
+                assert(#mark.keyline == #mark.outline)
+                for _, edge in ipairs(mark.keyline) do
+                    assert(edge:IsShown() == list.flat, "contrast stroke leaked across themes")
+                end
+            end
             if list.flat then
                 assert(mark:GetFrameLevel() > tile:GetFrameLevel() + 8, "outline buried under compact gauges")
             else
@@ -449,6 +593,62 @@ do
         for _, edge in ipairs(mark.outline) do edge.SetColorTexture,edge.color = nil,nil end
     end
     print("PASS: live combat and preview player outlines, compact layers, tints and Starlight plates")
+end
+
+-- Capture the strokes as they are built. At zero row gap even the backing
+-- must fit inside the two horizontal and three vertical units of padding.
+do
+    local tile = CreateFrame("Frame")
+    party.prepare(tile)
+    local selection = party.marks[tile]
+    local created = 0
+    for _, mark in pairs(selection) do
+        function mark:CreateTexture(_, layer)
+            created = created + 1
+            local edge = region()
+            edge.layer, edge.points = layer, {}
+            function edge:SetPoint(anchor, parent, relative, x, y)
+                assert(parent == tile and anchor == relative)
+                self.points[anchor] = {x, y}
+            end
+            function edge:SetWidth(w) self.width = w end
+            function edge:SetHeight(h) self.height = h end
+            function edge:SetColorTexture(...) self.color = {...} end
+            return edge
+        end
+    end
+    party.restyle(tile, true)
+    local count = created
+    local function verify(edge, layer, width, x, y)
+        assert(edge.layer == layer and (edge.width or edge.height) == width)
+        local n = 0
+        for anchor, point in pairs(edge.points) do
+            n = n + 1
+            local dx = anchor:find("LEFT") and -x or x
+            local dy = anchor:find("TOP") and y or -y
+            assert(point[1] == dx and point[2] == dy, "incorrect selection inset")
+        end
+        assert(n == 2)
+    end
+    for kind, mark in pairs(selection) do
+        local hard = kind == "hard"
+        for i, edge in ipairs(mark.outline) do
+            local stripe = i == 5
+            local y = (hard or i > 2) and 0 or 3
+            verify(edge, "OVERLAY", hard and 1 or 3, hard and 0 or stripe and -2 or 2, stripe and -2 or y)
+            if not hard then
+                local backing = mark.keyline[i]
+                verify(backing, "ARTWORK", stripe and 5 or 4, stripe and -1 or 2, stripe and -1 or y)
+                local c = backing.color
+                assert(math.max(c[1], c[2], c[3]) < .1 and c[4] == 1, "keyline must remain dark over gold HP")
+            end
+        end
+    end
+    party.restyle(tile, false)
+    party.restyle(tile, true)
+    assert(created == count, "restyling recreated the selection")
+    party.marks[tile] = nil
+    print("PASS: soft and combined outlines keep a dark inner edge, inset hard stripe and zero-gap spacing")
 end
 
 grouped = false
@@ -875,23 +1075,25 @@ do
         cursor(page%5+1,1)
     end
     print("PASS: all five compass wedges, seven-row scrolling, page reset, labels and cursor wrap")
+    assert(app.DEFAULTS.xhbHelp==nil)
+    for _,row in ipairs(opt.pages[1]) do assert(row.key~="xhbHelp") end
     local show=app.setting("xhbShowTop")
     hit(ui.down)
     cursor(1,8)
-    ui.rows[8].scripts.OnMouseWheel(ui.rows[8],-1)
-    cursor(1,9)
+    assert(opt.row().key=="xhbShowTop")
     assert(show==app.setting("xhbShowTop"))
     hit(ui.foot.accept)
     assert(show~=app.setting("xhbShowTop"))
-    hit(ui.rows[9].minus)
+    hit(ui.rows[8].minus)
     assert(show==app.setting("xhbShowTop"))
+    ui.rows[8].scripts.OnMouseWheel(ui.rows[8],-1)
     cursor(1,9)
     hit(ui.up)
     cursor(1,2)
     hit(ui.up)
     cursor(1,1)
     ui.menu.scripts.OnMouseWheel(ui.menu,1)
-    cursor(1,10)
+    cursor(1,#opt.pages[1])
     assert(opt.row().key=="xhbClassWheels" and app.setting("xhbClassWheels"))
     hit(ui.foot.accept)
     assert(not app.setting("xhbClassWheels"))
@@ -911,7 +1113,7 @@ do
         UIParent:SetSize(unpack(size))
         fire("DISPLAY_SIZE_CHANGED")
         fit(65)
-        cursor(1,10)
+        cursor(1,#opt.pages[1])
     end
     UIParent:SetSize(w,h)
     fire("UI_SCALE_CHANGED")
@@ -1049,6 +1251,73 @@ do
 end
 
 do
+    local function choose(key, value)
+        opt.setValue(opt.pages[3][rowIndex(3,key)],value)
+        assert(app.setting(key)==value)
+    end
+    local groups = list.rows[1].statuses.groups
+    assert(groups.buffs.filter=="HELPFUL|PLAYER" and groups.debuffs.filter=="HARMFUL")
+    assert(groups.buffs.enabled and groups.debuffs.enabled and not groups.hots.enabled)
+    choose("partyDispellable",true)
+    choose("partyBuffFilter","hots")
+    for _,row in ipairs(list.rows) do
+        local g = row.statuses.groups
+        assert(g.debuffs.enabled and g.debuffs.filter=="HARMFUL|RAID_PLAYER_DISPELLABLE")
+        assert(g.hots.enabled and not g.buffs.enabled and g.hots.filter=="HELPFUL|PLAYER")
+        assert(g.hots.max==app.setting("partyStatusMax") and g.hots.layout.layoutIndex>g.debuffs.layout.layoutIndex)
+        local ids = g.hots.candidates.includeSpellIDs
+        for _,id in ipairs({139,10929,425268,425277,774,25299,8936,9858,408120,1238215,408124,408521,1239243}) do
+            assert(ids[id], "Missing HoT rank "..id)
+        end
+        assert(not ids[17] and not ids[1240849] and not ids[1243], "Shields, bounces and general buffs are not HoTs")
+    end
+    local hots = groups.hots
+    choose("partyStatuses","none")
+    assert(not hots.enabled and not groups.buffs.enabled and not groups.debuffs.enabled)
+    choose("partyStatuses","debuffs")
+    assert(not hots.enabled and groups.debuffs.enabled)
+    choose("partyStatuses","buffs")
+    assert(hots.enabled and not groups.buffs.enabled and not groups.debuffs.enabled)
+    choose("partyBuffFilter","all")
+    assert(not hots.enabled and groups.buffs.enabled and groups.buffs.filter=="HELPFUL" and not groups.buffs.candidates)
+    choose("partyStatuses","all")
+    choose("partyBuffFilter","hots")
+    assert(hots==groups.hots and hots.enabled and groups.debuffs.enabled)
+    combat=true
+    opt.setValue(opt.pages[3][rowIndex(3,"partyBuffFilter")],"mine")
+    assert(hots.enabled and app.setting("partyBuffFilter")=="hots")
+    combat=false
+    print("PASS: independent native dispel and player HoT filters, rank coverage, icon limits, reuse and combat lock")
+
+    grouped=false
+    fire("GROUP_ROSTER_UPDATE")
+    list.toggleTest()
+    local sample = list.rows[2]
+    local function phase(n)
+        list.started = GetTime()-n*list.STATE_TIME
+        list.holder.scripts.OnUpdate()
+    end
+    phase(7)
+    local slots = sample.buffSlots
+    assert(slots[1]:IsShown() and not slots[2]:IsShown() and not slots[3]:IsShown())
+    assert(sample.debuffSlot:IsShown() and sample.debuffSlot.cleanse:IsShown())
+    phase(2)
+    assert(not sample.debuffSlot:IsShown())
+    choose("partyDispellable",false)
+    assert(sample.debuffSlot:IsShown() and not sample.debuffSlot.cleanse:IsShown())
+    choose("partyBuffFilter","all")
+    assert(slots[3]:IsShown())
+    choose("partyBuffFilter","mine")
+    assert(slots[2]:IsShown() and not slots[3]:IsShown())
+    grouped=true
+    fire("GROUP_ROSTER_UPDATE")
+    assert(list.live and not list.testing)
+    assert(not hots.enabled and groups.buffs.enabled and groups.buffs.filter=="HELPFUL|PLAYER")
+    assert(groups.debuffs.filter=="HARMFUL" and groups.debuffs.enabled)
+    print("PASS: solo samples distinguish dispellable effects, other players' buffs and HoTs, then restore live units")
+end
+
+do
     local row, holder = list.rows[1], list.holder
     local scale = holder.scale
     local function set(key,value)
@@ -1090,6 +1359,52 @@ do
     assert(row.height==64 and holder.height==320)
     set("partyHeight",40)
     print("PASS: independent party width, height, pitch, gauges and combat deferral in both looks")
+    set("partyWidth",268)
+    set("partyHeight",44)
+    set("partySpacing",46)
+    press("PADDDOWN")
+    press("PADDDOWN")
+    local selected=assert(nav.pick())
+    set("partyShape","square")
+    assert(row.width==84 and row.height==84 and holder.height==444)
+    local fields = {row.name.fs,row.compact.castingName.fs,row.castText.fs,row.health.fs}
+    for _,fs in ipairs(fields) do
+        function fs:SetWidth(width) self.span=width end
+        function fs:SetPoint(point,_,_,dx,dy) self.anchor,self.x,self.y=point,dx,-dy end
+    end
+    for _,style in ipairs({"xiv","modern"}) do
+        set("style",style)
+        for _,side in ipairs({72,100}) do
+            set("partySquareSize",side)
+            assert(holder.width==side and holder.height==side*5+24 and list.ROW_SIZE.pitch==side+6)
+            assert(nav.describe()[2]:find(side.." x "..side) and nav.pick()==selected)
+            for i,r in ipairs(list.rows) do
+                assert(r:GetAttribute("unit")==list.UNITS[i] and r.width==side and r.height==side)
+                assert(r.tile.width==side-4 and r.tile.height==side-6)
+                assert(r.hp.frame.width==side-4 and r.hp.frame.height==side-6 and r.hp.heal.height==r.hp.h)
+                assert(r.mp.frame.width==side-6 and r.cast.frame.width==side-6)
+                assert(party.marks[r.tile].soft.keyline[1]:IsShown())
+            end
+            for _,fs in ipairs(fields) do
+                assert(fs.anchor=="CENTER" and fs.x==side/2 and fs.span==side-18)
+                assert(fs.x-fs.span/2>8, "combined target stripe must clear the first letter")
+                assert(fs.y>6+row.compact.role.width and fs.y<side-10)
+            end
+            assert(fields[2].y<fields[3].y and fields[3].y<fields[4].y)
+            set("partyJob",false)
+            assert(not row.compact.role:IsShown() and row.center.width>0)
+            set("partyJob",true)
+        end
+    end
+    set("partyShape","rows")
+    assert(row.width==268 and row.height==44 and fields[1].anchor=="LEFT" and fields[4].anchor=="RIGHT")
+    assert(nav.pick()==selected and app.setting("partySquareSize")==100)
+    press("PAD2")
+    for _,fs in ipairs(fields) do fs.SetWidth,fs.SetPoint=nil,nil end
+    set("partyShape","square")
+    command("resetlayout")
+    assert(app.setting("partyShape")=="rows" and app.setting("partySquareSize")==84 and holder.height==200)
+    print("PASS: square layout keeps unit buttons, readable text lanes, D-pad pick, saved row sizes and reset behavior")
     set("partyOrder","self")
     set("partyWidth",220)
     set("partyHeight",36)
@@ -1262,8 +1577,8 @@ local function testQuietSettings()
     for i, tab in ipairs(opt.pages) do
         hit(page.tabs[i])
         maxRows = math.max(maxRows,#tab)
-        -- The longest tab must not dictate the scale of the other tabs.
-        assert(page.menu.scale == 450/492)
+        -- Only tabs that exhaust their padding should scale to the height.
+        assert(page.menu.scale == math.min(450/492,480/(96+27*#tab+98)))
         local step = page.rows[1]:GetHeight()+2
         assert(step>=27 and step<=40 and page.menu:GetHeight()==96+#tab*step+98)
         if #tab<=8 then assert(step==40) end
@@ -1285,7 +1600,10 @@ local function testQuietSettings()
             assert(page.menu.scale*page.menu:GetHeight() <= size[2]+.001)
             assert(page.menu.scale*page.menu:GetWidth() <= size[1]+.001)
             assert(page.rows[#opt.pages[i]]:IsShown() and page.launcher:IsVisible())
-            if size[2]==700 then assert(page.menu.scale==1 and page.rows[1]:GetHeight()==38) end
+            if size[2]==700 then
+                local step = math.min(40, math.floor((700-96-98)/#opt.pages[i]))
+                assert(page.menu.scale==1 and page.rows[1]:GetHeight()==step-2)
+            end
         end
     end
     command("triggers")

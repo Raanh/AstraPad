@@ -60,6 +60,7 @@ function Frame:SetWordWrap(v) self.wrap = v end
 function Frame:GetWidth() return self.width end
 function Frame:GetHeight() return self.height end
 function Frame:SetFrameLevel(lv) self.level = lv end
+function Frame:SetClampedToScreen(v) self.clamped = v end
 function Frame:GetFrameLevel() return self.level or 1 end
 function Frame:GetEffectiveScale() return self.scale * (self.parent and self.parent:GetEffectiveScale() or 1) end
 function Frame:SetShown(s) self.shown = s end
@@ -195,17 +196,11 @@ local function check(flat)
     for mode, key in pairs({L = "mainL", WXL = "topL", WXR = "topR"}) do
         attributes["xiv-mode"] = mode
         bar.notify()
-        local group = view.groups[key]
-        for i, line in ipairs(group.help) do
-            local slot = group.slots[i]
-            local visible = slot.filled and slot:GetParent().shown and app.setting("xhbHelp")
-            assert(line.text.shown == visible, "Wrong spell name visibility")
-            if visible then
-                local height = (edit.WINDOW_H + edit.WINDOW_RISE) * view.geo.size
-                if key == "mainL" then height = height + view.geo.mainTop end
-                assert(line.text.points[1][5] * group.helpFrame.scale * group.scale > height, "Spell name overlaps editor")
-            end
-        end
+        assert(view.groups[key].shown and edit.window.shown)
+        assert(edit.window.name.shown and edit.window.name.text == "Ability " .. edit.source)
+        local anchor = edit.window.points[1]
+        assert(anchor[1] == "BOTTOM" and anchor[2] == view.root and anchor[3] == "TOPLEFT")
+        assert(anchor[4] == view.geo.middle and anchor[5] == edit.WINDOW_RISE * view.geo.size)
     end
     assert(edit.window.iconEdge.shown == flat and edit.window.gloss.shown ~= flat)
     attributes["xiv-mode"] = "PICK"
@@ -321,6 +316,7 @@ app.store("style", "modern")
 app.store("xhbButton", 40)
 app.store("xhbGuide", true)
 local w, d, p = edit.window, edit.dialogFrame, edit.prompt
+assert(w.clamped, "Editor confirmation can leave the screen")
 local selected = bar.slotFor(1, "L", 1)
 edit.active, edit.source = true, selected
 attributes["xiv-mode"] = "L"
@@ -588,46 +584,98 @@ for _, layout in ipairs({"line", "cross"}) do
 end
 print("PASS: set-picker glyph positions and shortcuts for Xbox, PlayStation, Nintendo and Generic in every skin and layout")
 
--- A held upper bar used to print item and spell names across the player
--- frame. Exercise opt-in, then turn names off again on the same live bar.
+-- An older profile can still contain the retired name-strip setting.
+-- Held bars should never request spell or item names, even on a slot change.
 do
-    local oldInfo, oldItem = GetActionInfo, C_Item
+    local oldInfo, oldItem, oldName = GetActionInfo, C_Item, C_Spell.GetSpellName
+    local oldMode, legacy = attributes["xiv-mode"], app.db().xhbHelp
+    local names = 0
+    local function readName(id) names = names + 1 return "Action " .. id end
     function GetActionInfo(a) return a % 2 == 0 and "item" or "spell", a end
-    C_Item = {GetItemNameByID = function(id) return "Healing potion " .. id end}
+    C_Item = {GetItemNameByID = readName}
+    C_Spell.GetSpellName = readName
+    app.db().xhbHelp = true
     app.store("xhbShowTop",true)
     app.store("xhbWX8",true)
     app.store("xhbCooldownText",true)
-    assert(app.setting("xhbHelp") == false)
     for _, skin in ipairs({"modern","xiv"}) do
         app.store("style",skin)
         for _, layout in ipairs({"cross","line"}) do
             app.store("xhbDoubleLayout",layout)
             for mode,key in pairs({L="mainL",R="mainR",WXL="topL",WXR="topR",LR="both",RL="both"}) do
                 attributes["xiv-mode"] = mode
-                for _, names in ipairs({false,true,false}) do
-                    app.store("xhbHelp",names)
-                    bar.notify()
-                    assert(not bar.lastError,bar.lastError)
-                    local group = view.groups[key]
-                    assert(group.helpFrame.shown == names)
-                    for i,slot in ipairs(group.slots) do
-                        local line = group.help[i]
-                        assert(line.text.shown == (names and slot.filled))
-                        if not names then
-                            assert(not slot.name and line.text.text == "")
-                            assert(not line.bg or not line.bg.shown)
-                        end
-                        if slot.filled then
-                            assert(slot.icon.shown and slot.cooldown.numbers)
-                            assert(slot.count.text == GetActionDisplayCount(slot.action))
-                        end
+                bar.notify()
+                view.queue("ACTIONBAR_SLOT_CHANGED")
+                assert(not bar.lastError,bar.lastError)
+                assert(names == 0, "Held bar requested a spell or item name")
+                local group = view.groups[key]
+                assert(group.lit and group:IsVisible())
+                for _, cluster in ipairs(group.clusters) do
+                    assert(cluster.guideFrame.shown == (app.setting("xhbGuide") and not view.geo.modern),
+                        "Held button hints changed with legacy names")
+                end
+                for _,slot in ipairs(group.slots) do
+                    if slot.filled then
+                        assert(slot.icon.shown and slot.cooldown.numbers)
+                        assert(slot.count.text == GetActionDisplayCount(slot.action))
                     end
                 end
             end
         end
     end
-    GetActionInfo,C_Item=oldInfo,oldItem
-    print("PASS: no spell or item names by default, opt-in and clean removal without losing icons, counts or timers")
+    GetActionInfo, C_Item, C_Spell.GetSpellName = oldInfo, oldItem, oldName
+    attributes["xiv-mode"], app.db().xhbHelp = oldMode, legacy
+    view.refresh()
+    print("PASS: legacy xhbHelp ignored on held bars, icons, counts and timers preserved")
+end
+
+-- The mouse must use the identity seen on the last rendered frame. Exercise
+-- the actual cursor APIs through the slot scripts, including API exceptions.
+do
+    local oldHas, oldInfo, oldSay = HasAction, GetActionInfo, app.say
+    local oldPickup, oldPlace, oldCursor = PickupAction, PlaceAction, GetCursorInfo
+    local oldMode = attributes["xiv-mode"]
+    attributes["xiv-mode"] = "L"
+    view.refresh()
+    local slot = view.groups.mainL.slots[1]
+    local cursor, stored, warning = 35, 40
+    function app.say(text) warning=text end
+    function GetCursorInfo() if cursor then return "spell", cursor end end
+    function HasAction(a)
+        if a==slot.action then return stored ~= nil end
+        return oldHas(a)
+    end
+    function GetActionInfo(a)
+        if a==slot.action then
+            if stored then return "spell", stored end
+            return nil
+        end
+        return oldInfo(a)
+    end
+    function PickupAction(a) assert(a==slot.action) cursor, stored = stored, nil end
+    function PlaceAction(a) assert(a==slot.action) cursor, stored = stored, cursor end
+    view.refreshSlots()
+    stored = 50
+    slot.scripts.OnReceiveDrag(slot)
+    assert(warning and stored==50 and cursor==35, "Overwrote stale mouse destination")
+    warning=nil
+    slot.scripts.OnClick(slot)
+    assert(not warning and stored==35 and cursor==50)
+    cursor=nil
+    slot.scripts.OnDragStart(slot)
+    assert(not warning and cursor==35 and not stored)
+    function PlaceAction() error("Rejected placement") end
+    slot.scripts.OnReceiveDrag(slot)
+    assert(warning and cursor==35 and not stored)
+    warning=nil
+    function PlaceAction() end
+    slot.scripts.OnReceiveDrag(slot)
+    assert(warning and cursor==35 and not stored)
+    HasAction, GetActionInfo, app.say = oldHas, oldInfo, oldSay
+    PickupAction, PlaceAction, GetCursorInfo = oldPickup, oldPlace, oldCursor
+    attributes["xiv-mode"] = oldMode
+    view.refresh()
+    print("PASS: mouse actions reject stale destinations and preserve the cursor on exceptions and silent no-ops")
 end
 
 -- Count API reads with every action occupied. Hold timers until all events
@@ -653,10 +701,10 @@ do
         callback = nil
         fn()
     end
-    local function counts(visible, full)
+    local function counts(visible, full, cooldown)
         local actions = full and visible or 0
         assert(reads.has == actions and reads.icon == actions and reads.info == actions, "Unexpected action reads")
-        assert(reads.cooldown == actions, "Both Starlight sweeps must share one read")
+        assert(reads.cooldown == (cooldown and visible or actions), "Both Starlight sweeps must share one read")
         assert(reads.tint == visible and reads.unit == 1, "Tints must share the selected unit")
     end
     app.PartyNav = {rangeUnit=function() reads.unit = reads.unit + 1 end}
@@ -693,12 +741,39 @@ do
         fire("ACTIONBAR_UPDATE_COOLDOWN")
         if not first then fire("UNIT_POWER_UPDATE","player") end
         flush()
+        counts(16,false,true)
+        reset()
+        if first then view.queue("ACTIONBAR_SLOT_CHANGED") end
+        fire("SPELL_UPDATE_COOLDOWN")
+        if not first then view.queue("ACTIONBAR_SLOT_CHANGED") end
+        flush()
         counts(16,true)
     end
     local slot = view.groups.mainL.slots[1]
     assert(slot.cooldown.duration == slot.recast.duration and slot.cooldown.duration.id == slot.action)
     assert(slot.rangeKind == "spell" and slot.rangeID == slot.action)
     print("PASS: power and usability coalesce, full events win in either order, visible sweeps share one read")
+
+    local writes, range, picked = 0, true, nil
+    local vertex, unit = Frame.SetVertexColor, app.PartyNav.rangeUnit
+    function slot.icon:SetVertexColor(...) writes=writes+1 vertex(self,...) end
+    function C_ActionBar.IsActionInRange() return range end
+    function app.PartyNav.rangeUnit() return picked end
+    for i=1,4 do view.updateTints() end
+    assert(writes==0, "Unchanged range tick rewrote tint")
+    range=false
+    view.updateTints()
+    assert(writes==1 and slot.icon.vertex[2]==view.TINT_RANGE[2])
+    picked="party1"
+    view.updateTints()
+    assert(writes==2, "New friendly target did not invalidate tint")
+    range=true
+    view.updateTints()
+    assert(writes==3 and slot.icon.vertex[2]==1)
+    view.refreshSlots()
+    assert(writes==4, "Full icon refresh must reset tint")
+    slot.icon.SetVertexColor, C_ActionBar.IsActionInRange, app.PartyNav.rangeUnit = nil, nil, unit
+    print("PASS: unchanged tint writes skipped, range, soft target and icon changes invalidate cached color")
 
     -- One dormant proc on the hidden combo bar must not drive OnUpdate.
     proc = bar.routeSlot("lr",1)
@@ -984,6 +1059,8 @@ do
     app.store("xhbButton",buttonSize)
     checkBadgeSkin("ellesmere")
     print("PASS: class badges follow all five hotbar looks, resize and fall back cleanly without a stock atlas")
+    local legacy = app.db().xhbHelp
+    app.db().xhbHelp = true
     for _,layout in ipairs({"line","cross"}) do
         app.store("xhbDoubleLayout",layout)
         for _,scale in ipairs({65,100,150}) do
@@ -1001,12 +1078,14 @@ do
             assert(lower < ly and lower-100>upper-g.mainTop*k,"hidden row releases space")
             attributes["xiv-mode"]="WXL"
             view.refresh()
+            assert(medals[1].shown and medals[2].shown,"Old name settings must not hide class shortcuts")
             local _,raised=l:open()
             local _,right=r:open()
             assert(raised==ly and right==lower,"only the active double-tap side rises")
             attributes["xiv-mode"]="none"
         end
     end
+    app.db().xhbHelp = legacy
     assert(not bar.lastError,bar.lastError)
     print("PASS: class wheels clear line and Xross rows, track each bank and reuse the native launchers")
     app.store("xhbScale",100)

@@ -105,7 +105,7 @@ local function showBadge(side,cell,g,top,mode,clearY)
     f:SetScale(k)
     f:ClearAllPoints()
     f:SetPoint("CENTER",view.main,"TOPLEFT",x/k,y/k)
-    f:SetShown(mode ~= "PICK" and not app.CrossbarEdit.active and not (app.setting("xhbHelp") and mode ~= "none"))
+    f:SetShown(mode ~= "PICK" and not app.CrossbarEdit.active)
 end
 
 -- The native flyouts have a fixed 200-unit diameter. A detached row only
@@ -279,6 +279,7 @@ function wheels.observe()
         local ok = pcall(sample,popup)
         if not ok then last.failed=true end
     end
+    return popup
 end
 
 function wheels.report()

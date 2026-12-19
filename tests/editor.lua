@@ -3,7 +3,7 @@
 -- frames and the cursor stay in memory. Verify hardware bindings in game.
 local function noop() end
 local callbacks, claims, actions = {}, {}, {}
-local combat, cursor = false, nil
+local combat, cursor, warning = false, nil, nil
 local mode = "L"
 local settings = { xhbEdit = true, xhbPlaceEdit = true }
 
@@ -53,7 +53,7 @@ end
 function header:GetAttribute(key) return self[key] end
 
 local app = {
-    MEDIA = "Media", say = noop, Log = { add = noop },
+    MEDIA = "Media", say = function(text) warning = text end, Log = { add = noop },
     setting = function(key) return settings[key] end,
     onLoad = function(fn) callbacks.load = fn end,
     on = function(event, fn) callbacks[event] = fn end,
@@ -79,19 +79,25 @@ local app = {
         onChange = function(fn) callbacks.refresh = fn end,
         state = function() return {mode = mode} end,
         hasAction = function(id) return actions[id] ~= nil end,
+        actionInfo = function(id)
+            if actions[id] then return "spell", actions[id] end
+        end,
         pickup = function(id)
             assert(not combat and not cursor, "Invalid action pickup")
             cursor, actions[id] = actions[id], nil
+            return true
         end,
         place = function(id)
             assert(not combat and cursor, "Invalid action placement")
             cursor, actions[id] = actions[id], cursor
+            return true
         end,
     },
     Binds = {
         onCommit = function(fn) callbacks.bindings = fn end,
         claim = function(name, keys) claims[name] = keys end,
-        release = function(name) claims[name] = nil end,
+        setClaim = function(name, keys) claims[name] = keys end,
+        release = function(...) for _, name in ipairs({...}) do claims[name] = nil end end,
     },
 }
 
@@ -284,3 +290,93 @@ callbacks.PLAYER_REGEN_ENABLED()
 assert(not header["xiv-editing"] and not editor.pendingStop)
 assert(not claims["xhb-edit"] and not claims["xhb-edit-triggers"])
 print("PASS: entry into combat closes the editor and defers protected cleanup")
+
+-- A keyboard bar, addon or mouse can change the underlying storage while
+-- a source is selected or Yes is pending. No slot event is guaranteed.
+do
+    local bar = app.Crossbar
+    mode, actions[1], actions[2] = "L", "heal", "bolt"
+    press("Key")
+    press(1)
+    actions[1] = "buff"
+    warning = nil
+    press(2)
+    assert(warning and not editor.source and not cursor)
+    assert(actions[1]=="buff" and actions[2]=="bolt", "Stale source moved")
+    press(1)
+    press(1)
+    mode = "none"
+    press("Left")
+    actions[1] = "new"
+    press("Confirm")
+    assert(actions[1]=="new" and not cursor and not editor.source and not editor.dialog, "Removed a replacement")
+    mode = "L"
+    press(1)
+    press(1)
+    callbacks.ACTIONBAR_SLOT_CHANGED()
+    assert(editor.dialog, "Unrelated slot event interrupted confirmation")
+    actions[1] = "third"
+    callbacks.ACTIONBAR_SLOT_CHANGED()
+    assert(not editor.dialog and not editor.source and not cursor, "Stale question stayed open")
+    actions[1] = "new"
+    mode = "L"
+    press(1)
+    press(1)
+    mode = "none"
+    press("Left")
+    cursor = "mouse spell"
+    editor.mouse({action=1}, false)
+    assert(cursor=="mouse spell" and not editor.dialog and not editor.source)
+    ClearCursor()
+    press("Confirm")
+    assert(actions[1]=="new", "A competing mouse edit left the old Yes armed")
+    local prior = pickups
+    assert(editor.placeFrom(pickup, {"shield"}))
+    mode = "L"
+    press(1)
+    mode = "none"
+    press("Left")
+    actions[1] = "different"
+    press("Confirm")
+    assert(actions[1]=="different" and not cursor and not editor.dialog and pickups==prior)
+    press("Key")
+    print("PASS: stale move, removal, mouse drop and replacement never pick up the changed action")
+
+    -- Simulate a competing edit during pickup and a rejected destination.
+    mode = "L"
+    local place, take = bar.place, bar.pickup
+    for _, failure in ipairs({"raced","rejected","noop"}) do
+        actions[1], actions[2], warning = "heal", "bolt", nil
+        function bar.pickup(id)
+            local ok = take(id)
+            if failure == "raced" then actions[2] = "replacement" end
+            return ok
+        end
+        function bar.place(id)
+            if id == 2 then
+                assert(failure ~= "raced", "Overwrote changed destination")
+                return failure == "noop"
+            end
+            return place(id)
+        end
+        press("Key")
+        press(1)
+        press(2)
+        assert(warning and not cursor and actions[1]=="heal" and not editor.source)
+        assert(actions[2]==(failure=="raced" and "replacement" or "bolt"))
+        press("Key")
+    end
+    bar.pickup = take
+    for _, result in ipairs({true,false}) do
+        function bar.place() return result end
+        warning = nil
+        actions[1] = nil
+        assert(editor.placeFrom(pickup, {"shield"}))
+        press(1)
+        assert(warning and editor.active and not actions[1] and cursor=="shield", "Lost failed placement")
+        ClearCursor()
+        press("Key")
+    end
+    bar.place = place
+    print("PASS: racing, rejected and silently ignored placements preserve the source or cursor and warn")
+end

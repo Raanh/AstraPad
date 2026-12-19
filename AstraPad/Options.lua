@@ -51,7 +51,6 @@ options.pages = {
         number("xhbFadeInactive", "Inactive fade", 0, 90, 5, "%", "hotbar", "Dim the side you are not holding. Higher values make it fainter."),
         toggle("xhbGuide", "Button hints"),
         toggle("xhbCooldownText", "Cooldown text"),
-        toggle("xhbHelp", "Spell and item names", "Show names above held bars. Icons, stack counts and cooldowns work with names off."),
         toggle("xhbShowTop", "Always show double-tap bar", "Double-taps still work when the upper bar is hidden."),
         choices("xhbClassWheels", "Class wheels", {{true,"AstraPad icons"},{false,"WoW default"}}, "hotbar",
             "AstraPad shows class shortcuts and places WoW’s wheels above the visible bars. WoW handles selection and casting."),
@@ -74,10 +73,14 @@ options.pages = {
         choices("partyOrder", "Party order", {{"group","Group order"},{"roles","Tank first"},{"self","Me first"}}, "order"),
         {key="navConfirm", label="{PAD1} to confirm target", boolean=true, apply="confirm",
             hint="With a teammate selected, {PAD1} targets them instead of jumping. {PADLSHOULDER} + D-pad right always confirms. {PADLSHOULDER} + {PAD1} targets you."},
-        number("partyWidth", "Frame width", 220, 380, 4, " px", "dimensions",
-            "Change the width of each party row. Party scale still resizes the full list."),
-        number("partyHeight", "Frame height", 36, 64, 2, " px", "dimensions",
-            "Taller rows automatically push the next row down to prevent overlap."),
+        choices("partyShape", "Frame shape", {{"rows","Rows"},{"square","Square"}}, "dimensions",
+            "Stack square health frames in D-pad order. Switching back to Rows restores your row width and height."),
+        number("partySquareSize", "Square size", 72, 100, 4, " px", "dimensions",
+            "Sets both sides of each frame when Frame shape is Square. Party scale resizes the whole list."),
+        number("partyWidth", "Row width", 220, 380, 4, " px", "dimensions",
+            "Sets the width when Frame shape is Rows."),
+        number("partyHeight", "Row height", 36, 64, 2, " px", "dimensions",
+            "Sets the height when Frame shape is Rows."),
         number("partySpacing", "Row gap", 40, 64, 2, " px", "dimensions",
             "Leave extra space between party rows. The gap stays the same when you change frame height."),
         choices("partyHealth", "Health display", {{"percent","Percent"},{"value","Value"}}, "party"),
@@ -86,7 +89,12 @@ options.pages = {
         choices("partyPower", "Power bars", {{"all","All"},{"mana","Mana only"},{"none","Hidden"}}, "party"),
         partyToggle("partyJob","Party icons"),
         partyToggle("partyCasts","Cast bars"),
-        choices("partyStatuses", "Status effects", {{"all","All"},{"debuffs","Debuffs"},{"buffs","Your buffs"},{"none","Hidden"}}, "party"),
+        choices("partyStatuses", "Status effects", {{"all","All"},{"debuffs","Debuffs"},{"buffs","Buffs"},{"none","Hidden"}}, "party",
+            "Choose which icons to show beside each frame. All shows both groups with the filters below."),
+        choices("partyBuffFilter", "Buffs", {{"mine","My buffs"},{"hots","My HoTs"},{"all","Everyone"}}, "party",
+            "My HoTs shows supported healing spells you cast that heal over time. Everyone includes buffs from other players."),
+        choices("partyDispellable", "Debuffs", {{false,"All debuffs"},{true,"I can dispel"}}, "party",
+            "Show only harmful effects that WoW marks as dispellable by your character. Set Status effects to All or Debuffs."),
         choices("softColor", "Soft target outline", {{"gold","Gold"},{"accent","Accent"},{"white","White"}}, "party",
             "Highlights the teammate you selected with the D-pad in every visual style."),
     },
@@ -249,7 +257,7 @@ local function redrawLayout(prefix)
     if prefix == "party" then party.layout() else view.refresh() end
 end
 
-local layoutKeys = {xhb={"X","Y","Scale"}, party={"X","Y","Scale","Width","Height","Spacing"}}
+local layoutKeys = {xhb={"X","Y","Scale"}, party={"X","Y","Scale","Shape","SquareSize","Width","Height","Spacing"}}
 
 function options.resetLayout(prefix)
     if InCombatLockdown() then return end

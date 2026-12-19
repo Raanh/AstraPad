@@ -24,14 +24,9 @@ view.LINE_WIDTH = 0.22
 view.LOCK_Y = 1.9
 view.LOCK_W = 0.34
 view.LOCK_H = 0.41
-view.HELP_FONT = 0.33
 view.RECAST_FONT = 0.36
 view.RECAST_LARGE = 0.52
 view.COUNT_FONT = 0.34
-view.HELP_ROWS = { 1.46, 0.97, 0.97, 0.49 }
-view.HELP_SPREAD = { 0, -0.25, 0.25, 0 }
-view.HELP_PILL_H = 0.75
-view.HELP_PILL_PAD = 0.9
 view.GUIDE_PIECE = 0.27
 view.GUIDE_OFFSET = 0.21
 view.GUIDE_SPOTS = { { 0, -1 }, { -1, 0 }, { 1, 0 }, { 0, 1 } }
@@ -376,15 +371,7 @@ local function isCurrent(action)
     return (current or repeating) and true or false
 end
 
-local function actionSpell(action)
-    local info = rawget(_G, "GetActionInfo")
-    if type(info) ~= "function" then
-        return nil
-    end
-    local ok, kind, id, subType = pcall(info, action)
-    if not ok or xiv.isSecret(kind) or xiv.isSecret(id) or xiv.isSecret(subType) then
-        return nil
-    end
+local function actionSpell(kind, id, subType)
     if kind == "spell" then return id, kind, id end
     if kind == "item" then return nil, kind, id end
     if kind == "macro" and subType == "spell" then return id end
@@ -475,18 +462,15 @@ local function setCount(slot, action)
 end
 
 local function actionName(action)
-    local info = rawget(_G, "GetActionInfo")
-    local ok, kind, id = pcall(info, action)
-    if not ok or xiv.isSecret(kind) or xiv.isSecret(id) then
-        return nil
-    end
-    local name = nil
+    local kind, id, _, macro = crossbar.actionInfo(action)
+    if not kind then return nil end
+    local name = macro
     if kind == "spell" and C_Spell and C_Spell.GetSpellName then
         name = xiv.ask(C_Spell.GetSpellName, id)
     elseif kind == "item" and C_Item and C_Item.GetItemNameByID then
         name = xiv.ask(C_Item.GetItemNameByID, id)
     end
-    if not name then
+    if not name and kind ~= "macro" then
         name = xiv.ask(rawget(_G, "GetActionText"), action)
     end
     if type(name) ~= "string" or name == "" then
@@ -546,6 +530,11 @@ local function setTint(slot, unit)
             color = view.TINT_RANGE
         end
     end
+    -- Keep sampling range, but avoid rewriting the same icon on every tick.
+    -- A full icon refresh, including reveal and route changes, resets this.
+    local tint = color or false
+    if slot.tint == tint and slot.tintUnit == unit then return end
+    slot.tint, slot.tintUnit = tint, unit
     if color then
         slot.icon:SetVertexColor(color[1], color[2], color[3])
     else
@@ -600,16 +589,14 @@ local function drop(slot)
     if not slot.action or not GetCursorInfo() or InCombatLockdown() or xiv.setting("xhbLock") then
         return
     end
-    crossbar.place(slot.action)
-    view.refreshSlots()
+    xiv.CrossbarEdit.mouse(slot, false)
 end
 
 local function dragOff(slot)
-    if not slot.action or not view.canPickUp() then
+    if not slot.action or not view.canPickUp() or GetCursorInfo() then
         return
     end
-    crossbar.pickup(slot.action)
-    view.refreshSlots()
+    xiv.CrossbarEdit.mouse(slot, true)
 end
 
 local function onClick(slot)
@@ -1069,20 +1056,6 @@ local function makeGroup(board, key, row, side, parent)
         group.label = caps(group, S(view.LABEL_FONT))
         group.label:SetShown(row == "main")
     end
-    group.helpFrame = CreateFrame("Frame", nil, group)
-    group.help = {}
-    for index = 1, 8 do
-        local line = {}
-        line.pill = three(group.helpFrame, "BACKGROUND", view.CROSS, view.CROSS.pill, view.CROSS.pillCap)
-        line.text = group.helpFrame:CreateFontString(nil, "OVERLAY")
-        line.text:SetFont(themedFont(view.FONT_HELP), S(view.HELP_FONT), "")
-        line.text:SetTextColor(1, 1, 1)
-        line.text:SetShadowColor(0, 0.1, 0.25, 1)
-        line.text:SetShadowOffset(1, -1)
-        line.text:SetWordWrap(false)
-        group.help[index] = line
-    end
-    group.helpFrame:Hide()
     board.groups[key] = group
     return group
 end
@@ -1093,8 +1066,7 @@ local function layoutGroup(group, g)
     local height = strip and g.topHeight or g.diamondH
     -- Scale the whole upper bank around its holder so button art, charges,
     -- cooldowns, drag targets and the active-side animation stay aligned.
-    group.baseScale = group.row == "top" and g.topScale or 1
-    group:SetScale(group.baseScale)
+    group:SetScale(group.row == "top" and g.topScale or 1)
     group.strip, group.height = strip, height
     group.width = width
     group.centers = { g.diamondW / 2, width - g.diamondW / 2 }
@@ -1146,12 +1118,6 @@ local function layoutGroup(group, g)
             local labelY = g.modern and 0.27 or view.LABEL_Y
             group.label:SetPoint("CENTER", group, "TOPLEFT", width / 2, -g.size * labelY)
         end
-    end
-    group.helpFrame:SetSize(width, height)
-    group.helpFrame:ClearAllPoints()
-    group.helpFrame:SetPoint("CENTER", group, "CENTER", 0, 0)
-    for _, line in ipairs(group.help) do
-        line.text:SetFont(themedFont(view.FONT_HELP), g.size * view.HELP_FONT, "")
     end
 end
 
@@ -1224,7 +1190,6 @@ local function levelGroup(group, base)
         slot.cooldown:SetFrameLevel(base + 3)
         slot.top:SetFrameLevel(base + 4)
     end
-    group.helpFrame:SetFrameLevel(base + 6)
 end
 
 local function makeMarks(board)
@@ -1580,27 +1545,37 @@ local function rangeUnit()
     return nav and nav.rangeUnit and nav.rangeUnit()
 end
 
-function view.updateTints()
+local function updateVisible(cooldowns)
     if not view.root or not view.root:IsShown() then
         return
     end
     local unit = rangeUnit()
     for _, slot in ipairs(view.slots) do
         if slot:IsVisible() then
+            if cooldowns and slot.filled then
+                setCooldown(slot.cooldown, slot.action, slot.recastStyle and slot.recast or nil)
+            end
             setTint(slot, unit)
         end
     end
 end
 
-local function refreshSlot(slot, action, numbers, names, center, sweep, unit)
+function view.updateTints()
+    updateVisible(false)
+end
+
+local function updateCooldowns()
+    updateVisible(true)
+end
+
+local function refreshSlot(slot, action, numbers, center, sweep, unit)
     local filled = crossbar.hasAction(action)
     slot.action = action
     slot.filled = filled
-    local name = names and filled and actionName(action) or nil
-    if not names or name or slot.nameAction ~= action or not filled then
-        slot.name = name
-        slot.nameAction = action
-    end
+    -- Keep the displayed action identity for editor checks, proc and range.
+    local kind, id, subType, macro
+    if filled then kind, id, subType, macro = crossbar.actionInfo(action) end
+    slot.actionKind, slot.actionID, slot.actionSub, slot.macroName = kind, id, subType, macro
     placeCountdown(slot, center)
     local icon = filled and texture(action) or nil
     slot.icon:SetTexture(icon)
@@ -1614,7 +1589,7 @@ local function refreshSlot(slot, action, numbers, names, center, sweep, unit)
     slot.rangeHelpful = nil
     local spell
     if filled then
-        spell, slot.rangeKind, slot.rangeID = actionSpell(action)
+        spell, slot.rangeKind, slot.rangeID = actionSpell(kind, id, subType)
         setCooldown(slot.cooldown, action, sweep and slot.recast or nil)
         setCount(slot, action)
     else
@@ -1631,6 +1606,7 @@ local function refreshSlot(slot, action, numbers, names, center, sweep, unit)
         slot.current:SetShown(current)
         setProc(slot, proc)
     end
+    slot.tint = nil
     setTint(slot, unit)
 end
 
@@ -1640,7 +1616,6 @@ function view.refreshSlots()
     pending = nil
     if not view.root or not view.root:IsShown() then return end
     local numbers = xiv.setting("xhbCooldownText") and true or false
-    local names = xiv.setting("xhbHelp")
     local center = xiv.setting("xhbRecastPos") == "center"
     local sweep = xiv.setting("xhbRecastStyle") == "ffxiv" and not view.masqued and not modern()
     local map, base = crossbar.slotMap(), crossbar.baseSet()
@@ -1652,7 +1627,7 @@ function view.refreshSlots()
             local actions = groupActions(group, map, base)
             for index, slot in ipairs(group.slots) do
                 if slot:IsVisible() then
-                    refreshSlot(slot, actions and actions[index], numbers, names, center, sweep, unit)
+                    refreshSlot(slot, actions and actions[index], numbers, center, sweep, unit)
                 end
             end
         end
@@ -1676,9 +1651,11 @@ local tintEvents = {
 
 function view.queue(event)
     if not view.root or not view.root:IsShown() then return end
-    -- A cooldown, slot, or proc event wins over a tint-only update, in
-    -- either order. The same timer drains both kinds of work.
+    -- Full slot refresh > cooldowns with tints > tints. Charge, bag and
+    -- slot changes still fetch counts and metadata, in either event order.
     if tintEvents[event] then pending = pending or view.updateTints
+    elseif event == "ACTIONBAR_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_COOLDOWN" then
+        if pending ~= view.refreshSlots then pending = updateCooldowns end
     else pending = view.refreshSlots end
     if view.queued then return end
     view.queued = true
@@ -1699,61 +1676,18 @@ local function stopTicker()
     end
 end
 
-local function setHelp(group, g, on, guide)
-    local frame = group.helpFrame
-    local low, high = math.huge, -math.huge
-    -- Names clear the upper row and the editor in both layouts. The help
-    -- frame itself is scaled by the active-side growth factor.
-    local rise = group.row == "top" and 0 or g.mainTop
-    local edit = xiv.CrossbarEdit
-    if edit and edit.active then
-        rise = rise + (edit.WINDOW_H + edit.WINDOW_RISE) * g.size / (g.grown * group.baseScale)
-    end
-    for index, line in ipairs(group.help) do
-        local slot = group.slots[index]
-        local spot = group.spot[index <= 4 and 1 or 2]
-        local name = on and spot and slot.filled and slot.name or nil
-        line.text:SetText(name or "")
-        line.text:SetShown(name ~= nil)
-        showThree(line.pill, name ~= nil and not g.modern)
-        if name and g.modern then
-            if not line.bg then
-                line.bg = frame:CreateTexture(nil, "BACKGROUND")
-                surround(line.bg, line.text, 5, 2)
-            end
-            if g.skinKey == "ellesmere" then
-                xiv.Theme.solid(line.bg, 0.025, 0.04, 0.065, 0.9)
-            else
-                xiv.Theme.solid(line.bg, xiv.Theme.background())
-            end
-        end
-        if line.bg then line.bg:SetShown(name ~= nil and g.modern) end
-        if name then
-            local corner = (index - 1) % 4 + 1
-            local outward = spot == 1 and -g.diamondW / 2 or g.diamondW / 2
-            local center = group.centers[spot] + outward
-            if not group.spot[1] then center = group.strip and group.stripCenter or group.centers[spot] end
-            local x = center + view.HELP_SPREAD[corner] * group.width
-            local y = view.HELP_ROWS[corner] * g.size + rise
-            local width = line.text:GetStringWidth() + g.size * view.HELP_PILL_PAD * 2
-            local height = g.size * view.HELP_PILL_H
-            local left = x - width / 2
-            line.text:ClearAllPoints()
-            line.text:SetPoint("CENTER", frame, "TOPLEFT", x, y)
-            layoutThree(line.pill, frame, left, -y - height / 2, width, height)
-            low = math.min(low, left)
-            high = math.max(high, left + width)
-        end
-    end
-    frame:SetShown(on)
-    local faces = view.CROSS.face[xiv.Pad.style()] or view.CROSS.face.Letters
+local function setGuide(group, g, guide)
+    if g.modern then squareHints(group, guide) end
+    local show = guide and group.lit and not g.modern
+    local faces = show and (view.CROSS.face[xiv.Pad.style()] or view.CROSS.face.Letters)
     for index, cluster in ipairs(group.clusters) do
-        for spot, piece in ipairs(cluster.guide) do
-            coords(piece, view.CROSS, index == 1 and view.CROSS.dpad[spot] or faces[spot])
+        if show then
+            for spot, piece in ipairs(cluster.guide) do
+                coords(piece, view.CROSS, index == 1 and view.CROSS.dpad[spot] or faces[spot])
+            end
         end
-        cluster.guideFrame:SetShown(guide and not g.modern)
+        cluster.guideFrame:SetShown(show)
     end
-    return low, high
 end
 
 local function setMain(shown)
@@ -1774,7 +1708,6 @@ end
 
 local function dressGroup(group, g, four, level)
     setSpots(group, four)
-    group.helpFrame:SetScale(g.grown)
     levelGroup(group, level)
     if not g.modern then layoutPlate(group, g) end
     if group.label then
@@ -1981,7 +1914,6 @@ function view.refresh()
     local idle = transparency("xhbFadeIdle")
     local using = transparency("xhbFadeActive")
     local other = transparency("xhbFadeInactive")
-    local help = xiv.setting("xhbHelp") and true or false
     local guide = xiv.setting("xhbGuide") and true or false
     setMain(preview or xiv.setting("xhbAlways") or state.mode ~= "none")
     for key, group in pairs(view.groups) do
@@ -1999,7 +1931,7 @@ function view.refresh()
             alpha = other
         end
         setGrow(group, grow, active == nil)
-        if g.modern then squareHints(group, guide) end
+        setGuide(group, g, guide)
         for _, slot in ipairs(group.slots) do
             slot:SetAlpha(alpha)
         end
@@ -2009,9 +1941,6 @@ function view.refresh()
     setLabel()
     setPick(state)
     view.refreshSlots()
-    for key, group in pairs(view.groups) do
-        setHelp(group, g, help and active == key, guide and active == key)
-    end
     if xiv.ClassWheels then xiv.ClassWheels.refresh() end
     startTicker()
 end
@@ -2069,7 +1998,6 @@ local function newPanel(stage)
             for index, slot in ipairs(group.slots) do
                 local spell = view.SAMPLE_SPELLS[view.SAMPLE_OFFSET[key] + index]
                 slot.filled = true
-                slot.name = C_Spell.GetSpellName(spell)
                 slot.icon:SetTexture(C_Spell.GetSpellTexture(spell))
                 slot.empty:Hide()
             end
@@ -2085,9 +2013,9 @@ local function newPanel(stage)
 end
 
 local function snapGroup(group, g, plate, grow, alpha)
+    group.lit = plate
+    setGuide(group, g, xiv.setting("xhbGuide"))
     if g.modern then
-        group.lit = plate
-        squareHints(group, xiv.setting("xhbGuide"))
         for _, slot in ipairs(group.slots) do squareEdge(slot, false, false) end
         plate = false
     end
@@ -2133,7 +2061,7 @@ local function drawRecasts(panel, g)
     return g.sideW, g.diamondH
 end
 
-local function heldBox(g, tops, help, low, high)
+local function heldBox(g, tops)
     local pad = g.size * view.PLATE_PAD * g.grown
     local left = g.diamondW * (1 - g.grown) / 2 - pad
     local top = g.mainY - g.diamondH * g.grown / 2 - pad
@@ -2146,15 +2074,6 @@ local function heldBox(g, tops, help, low, high)
         right = math.max(right, g.topR[1] + g.topWidth / 2 - inset)
         top = math.min(top, g.topY - g.topHeight * g.shrunk / 2)
     end
-    if help then
-        local middle = g.sideW / 2
-        local rise = (view.HELP_ROWS[1] + view.HELP_PILL_H / 2) * g.size
-        rise = rise + g.mainTop
-        left = math.min(left, middle + (low - middle) * g.grown)
-        right = math.max(right, middle + (high - middle) * g.grown)
-        top = math.min(top, g.mainY - (g.diamondH / 2 + rise) * g.grown)
-    end
-
     return left, top, right, bottom
 end
 
@@ -2162,8 +2081,6 @@ local function drawBar(panel, g, rest, tops)
     local root, held, idle = panel.root, panel.held, panel.idle
     local level = root:GetFrameLevel()
     local four = not xiv.setting("xhbWX8")
-    local help = xiv.setting("xhbHelp") and true or false
-    local guide = xiv.setting("xhbGuide") and true or false
     local using = transparency("xhbFadeActive")
     local other = transparency("xhbFadeInactive")
 
@@ -2182,8 +2099,7 @@ local function drawBar(panel, g, rest, tops)
         dressGroup(group, g, four, level + (on and view.LEVEL_ACTIVE or view.LEVEL_IDLE))
         snapGroup(group, g, on, on and g.grown or g.shrunk, on and using or other)
     end
-    local low, high = setHelp(held.groups.mainL, g, help, guide)
-    local left, top, right, bottom = heldBox(g, tops, help, low, high)
+    local left, top, right, bottom = heldBox(g, tops)
 
     local y = 0
     if rest then

@@ -59,7 +59,20 @@ partyList.LEADER_ATLAS = "UI-HUD-UnitFrame-Player-Group-LeaderIcon"
 partyList.UNITS = { "player", "party1", "party2", "party3", "party4" }
 partyList.HELPFUL = "HELPFUL|PLAYER"
 partyList.HARMFUL = "HARMFUL"
-partyList.DISPELLABLE = "HARMFUL|RAID"
+partyList.DISPELLABLE = "HARMFUL|RAID_PLAYER_DISPELLABLE"
+
+-- WoW Forever uses separate aura IDs for spell ranks. Ask the client
+-- to match these before applying the icon limit, including in combat.
+local hotIDs = {}
+for _, id in ipairs({
+    139, 6074, 6075, 6076, 6077, 6078, 10927, 10928, 10929, 25315, -- Renew
+    774, 1058, 1430, 2090, 2091, 3627, 8910, 9839, 9840, 9841, 25299, -- Rejuvenation
+    8936, 8938, 8939, 8940, 8941, 9750, 9856, 9857, 9858, -- Regrowth
+    408120, 1238214, 1238215, -- Wild Growth
+    408124, -- Lifebloom
+    408521, 1239242, 1239243, -- Riptide
+}) do hotIDs[id] = true end
+for id = 425268, 425277 do hotIDs[id] = true end -- alternate Renew ranks
 
 partyList.HEALTH_EVENTS = { "UNIT_HEALTH", "UNIT_MAXHEALTH", "UNIT_ABSORB_AMOUNT_CHANGED", "UNIT_HEAL_PREDICTION" }
 partyList.POWER_EVENTS = { "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }
@@ -77,13 +90,14 @@ partyList.SAMPLES = {
         debuff = "Interface\\Icons\\Spell_Shadow_CurseOfSargeras" },
 }
 partyList.SAMPLE_BUFFS = {
-    { icon = "Interface\\Icons\\Spell_Holy_Renew", timer = "12" },
+    { icon = "Interface\\Icons\\Spell_Holy_Renew", timer = "12", hot = true },
     { icon = "Interface\\Icons\\Spell_Holy_WordFortitude", timer = "28m" },
+    { icon = "Interface\\Icons\\Spell_Nature_Regeneration", timer = "19m", other = true },
 }
 partyList.STATES = {
     {},
     { health = 0.8, shield = 0.35 },
-    { health = 0.18, heal = 0.2 },
+    { health = 0.18, heal = 0.2, harmful = true },
     { health = 0, dead = true },
     { offline = true },
     { far = true },
@@ -311,8 +325,15 @@ local function placeMarks(row)
     local insetX, insetY = flat and 2 or 6, flat and 3 or 2
     place(row.tile, "TOPLEFT", row, insetX, insetY)
     row.tile:SetSize(size.w - (flat and 4 or 16), size.h - 2*insetY)
-    place(row.leader, "TOPLEFT", row, flat and 3 or 4.3, (flat or not icons) and 2 or 7.4*size.h/40)
     row.center:ClearAllPoints()
+    if partyList.square then
+        place(row.leader, "TOPLEFT", row, 9, 6)
+        local side = row.compact.role:GetWidth() + 1
+        row.center:SetSize(side, side)
+        row.center:SetPoint("CENTER", row.compact.role, "CENTER")
+        return
+    end
+    place(row.leader, "TOPLEFT", row, flat and 3 or 4.3, (flat or not icons) and 2 or 7.4*size.h/40)
     if icons then
         local icon = flat and row.compact.role or row.job
         local side = flat and icon:GetWidth()+1 or icon:GetWidth()*20/28.75
@@ -504,21 +525,30 @@ end
 
 local function styleCompact(view)
     local w, h = partyList.ROW_SIZE.w, partyList.ROW_SIZE.h
+    local square = partyList.square
     sizeGauge(view.hp, view.panel, 2, 3, w-4, h-6)
     sizeGauge(view.mp, view.panel, 3, h-7, w-6, 3)
     sizeGauge(view.cast, view.panel, 3, h-10, w-6, 2)
-    local icon = math.min(28, h/2)
+    local icon = square and math.floor(h/5) or math.min(28, h/2)
     view.role:SetSize(icon, icon)
-    place(view.role, "CENTER", view.panel, 9 + icon/2, h/2-1)
-    local key = xiv.Theme.skinKey("party")
+    if square then
+        place(view.role, "CENTER", view.panel, w/2, 6 + icon/2)
+    else
+        place(view.role, "CENTER", view.panel, 9 + icon/2, h/2-1)
+    end
+    local key = xiv.Theme.modern() and xiv.Theme.skinKey("party") or "xiv"
     view.skinKey = key
-    view.border:SetShown(key ~= "ellesmere")
-    view.gleam:SetShown(key == "forever" or key == "blizzard")
+    view.border:SetShown(key ~= "ellesmere" and key ~= "xiv")
+    view.gleam:SetShown(key == "forever" or key == "blizzard" or key == "xiv")
     -- Keep the live fill texture in place. The incoming heal and absorb
     -- bars are anchored to its edge and must track it across theme changes.
     local fill = view.hp.fill:GetStatusBarTexture()
     fill:SetTexture(key == "classic" and "Interface\\TargetingFrame\\UI-StatusBar" or partyList.WHITE)
-    if key == "ellesmere" then
+    if key == "xiv" then
+        xiv.Theme.solid(view.hp.missing, unpack(partyList.GAUGE.track))
+        view.gleam:SetColorTexture(1, 1, 1)
+        view.gleam:SetGradient("VERTICAL", CreateColor(0, 0.1, 0.25, 0.25), CreateColor(0.5, 0.85, 1, 0.24))
+    elseif key == "ellesmere" then
         xiv.Theme.solid(view.hp.missing, 0.075, 0.085, 0.105, 1)
     else
         xiv.Theme.panel(view.border, false, "party")
@@ -536,15 +566,32 @@ local function styleCompact(view)
     local function label(text, y, size, number)
         local fs, align = text.fs, number and "RIGHT" or "LEFT"
         xiv.Appearance.face(fs, font, size, number and xiv.Appearance.NUMBER or xiv.Appearance.TEXT, "", true, "none")
+        if square then
+            fs:SetJustifyH("CENTER")
+            -- The combined target stripe covers the first eight units.
+            fs:SetWidth(w - 18)
+            place(fs, "CENTER", view.panel, w/2, y)
+            return
+        end
         fs:SetJustifyH(align)
         fs:SetWidth(number and 64 or right - x)
         place(fs, align, view.panel, number and w-11 or x, y)
     end
-    local middle = h/2-2
-    label(view.name, middle, 14)
-    label(view.castingName, middle-6, h < 40 and 11 or 12)
-    label(view.castText, math.min(middle+6, h-15), h < 40 and 9 or 10)
-    label(view.health, middle, 13, true)
+    if square then
+        -- Keep HP stationary when a cast starts. Use the space between
+        -- the role and HP for either one name or a name and a cast.
+        local small = h < 80
+        label(view.name, h/2-1, small and 12 or 14)
+        label(view.castingName, h/2-9, small and 11 or 12)
+        label(view.castText, h/2+3, small and 9 or 10)
+        label(view.health, h/2+16, small and 12 or 13, true)
+    else
+        local middle = h/2-2
+        label(view.name, middle, 14)
+        label(view.castingName, middle-6, h < 40 and 11 or 12)
+        label(view.castText, math.min(middle+6, h-15), h < 40 and 9 or 10)
+        label(view.health, middle, 13, true)
+    end
     view.castText.fs:SetTextColor(1, 0.92, 0.72)
     view.cast.fill:SetStatusBarColor(xiv.Theme.accent("party"))
 end
@@ -872,8 +919,26 @@ local function readLeader(row)
     row.leader:SetShown(xiv.ask(UnitIsGroupLeader, row.unit) == true)
 end
 
-local function readUnit(row)
+-- Draw only the visible rows. Group events may arrive a frame before the
+-- visibility driver catches up, so check the group as well as the frame.
+local function displayed(row)
+    return row.unit and row.body:IsVisible() and
+        (partyList.testing or (partyList.live and IsInGroup() and not IsInRaid()))
+end
+
+local function clearPending(body)
+    local pending = body.row.pendingPaint
+    if pending then
+        body.row.pendingPaint = nil
+        body:SetScript("OnUpdate", nil)
+    end
+    return pending
+end
+
+local function readUnit(row, refreshAuras)
+    local pending = clearPending(row.body)
     local unit = row.unit
+    row.paintedGUID = xiv.ask(UnitGUID, unit)
     local _, class = UnitClass(unit)
     setJob(row, class, unit)
     setLevel(row, UnitLevel(unit))
@@ -885,15 +950,54 @@ local function readUnit(row)
     readCast(row)
     readCenter(row)
     readLeader(row)
+    if refreshAuras or pending == "full" then row.statuses:UpdateAllAuras() end
 end
 
 local function readPortrait(row)
     setJob(row, row.jobClass, row.unit)
 end
 
+-- HP, maximum, absorbs and incoming heals often change together. Coalesce
+-- the notifications, never cache or compare potentially secret values.
+local function flushPaint(body)
+    local row = body.row
+    if not displayed(row) or not UnitExists(row.unit) then
+        clearPending(body)
+    elseif row.pendingPaint == "full" then
+        readUnit(row)
+    else
+        clearPending(body)
+        readHealth(row)
+    end
+end
+
+local function queueHealth(row)
+    if row.pendingPaint then return end
+    row.pendingPaint = "health"
+    row.body:SetScript("OnUpdate", flushPaint)
+end
+
+local function showUnit(body)
+    local row = body.row
+    if displayed(row) and UnitExists(row.unit) then readUnit(row, true) end
+end
+
+local function refreshRosterRow(row)
+    if not displayed(row) then return end
+    -- Replace visible identity immediately where the client exposes it.
+    -- Repeated signals and restricted identities share the next paint.
+    local guid = xiv.ask(UnitGUID, row.unit)
+    if guid and row.paintedGUID ~= guid then
+        readUnit(row, true)
+        return
+    end
+    if not row.pendingPaint then row.body:SetScript("OnUpdate", flushPaint) end
+    row.pendingPaint = "full"
+end
+
 partyList.HANDLERS = {}
 for _, event in ipairs(partyList.HEALTH_EVENTS) do
-    partyList.HANDLERS[event] = readHealth
+    partyList.HANDLERS[event] = queueHealth
 end
 for _, event in ipairs(partyList.POWER_EVENTS) do
     partyList.HANDLERS[event] = readPower
@@ -902,12 +1006,12 @@ partyList.HANDLERS.UNIT_DISPLAYPOWER = readPowerType
 for _, event in ipairs(partyList.STATE_EVENTS) do
     partyList.HANDLERS[event] = function(row)
         readState(row)
-        readHealth(row)
+        queueHealth(row)
     end
 end
 partyList.HANDLERS.UNIT_CONNECTION = function(row)
     readState(row)
-    readHealth(row)
+    queueHealth(row)
     readPortrait(row)
 end
 for event in pairs(xiv.TargetBar.CAST_EVENTS) do
@@ -927,6 +1031,7 @@ end
 partyList.HANDLERS.UNIT_IN_RANGE_UPDATE = readRange
 
 local function onRowEvent(body, event)
+    if not displayed(body.row) then return end
     partyList.HANDLERS[event](body.row)
 end
 
@@ -938,6 +1043,8 @@ local function hideSampleSlots(row)
 end
 
 local function bindUnit(row, unit)
+    clearPending(row.body)
+    row.paintedGUID = nil
     row.unit = unit
     row.sample = nil
     row.state = nil
@@ -953,9 +1060,6 @@ local function bindUnit(row, unit)
     end
     row.statuses:SetUnit(unit)
     row.statuses:SetEnabled(true)
-    if UnitExists(unit) then
-        readUnit(row)
-    end
 end
 
 local function bindSample(row, sample)
@@ -985,8 +1089,9 @@ local function sampleStatuses(row, state)
     end
     local column = 0
     local sample = row.sample
-    if state.dispel and statusesShow("debuffs") then
+    if statusesShow("debuffs") and (state.dispel or (state.harmful and not xiv.setting("partyDispellable"))) then
         local slot = row.debuffSlot
+        slot.cleanse:SetShown(state.dispel == true)
         slot.icon:SetTexture(sample.debuff)
         slot.timer:SetText("8")
         placeSlot(slot, row, column)
@@ -995,12 +1100,18 @@ local function sampleStatuses(row, state)
     if not statusesShow("buffs") then
         return
     end
-    for i = 1, math.min(xiv.setting("partyStatusMax"), #partyList.SAMPLE_BUFFS) do
-        local buff, slot = partyList.SAMPLE_BUFFS[i], row.buffSlots[i]
-        slot.icon:SetTexture(buff.icon)
-        slot.timer:SetText(buff.timer)
-        placeSlot(slot, row, column)
-        column = column + 1
+    local filter, max = xiv.setting("partyBuffFilter"), xiv.setting("partyStatusMax")
+    local count = 0
+    for _, buff in ipairs(partyList.SAMPLE_BUFFS) do
+        if filter == "all" or (not buff.other and (filter ~= "hots" or buff.hot)) then
+            count = count + 1
+            local slot = row.buffSlots[count]
+            slot.icon:SetTexture(buff.icon)
+            slot.timer:SetText(buff.timer)
+            placeSlot(slot, row, column)
+            column = column + 1
+            if count >= max then break end
+        end
     end
 end
 
@@ -1168,18 +1279,37 @@ function partyList.placeStatuses(force)
     end
 end
 
-local function filterStatuses(auras, fit)
+local function filterStatuses(row, fit)
+    local auras = row.statuses
     local max = xiv.setting("partyStatusMax")
-    local harmful = partyList.HARMFUL
-    if xiv.setting("partyDispellable") then
-        harmful = partyList.DISPELLABLE
+    auras:SetFlowLayoutMaximumLineSize(2 * max * (fit.w + statusGap(fit)))
+    local groups = xiv.setting("partyStatuses")
+    local filter = xiv.setting("partyBuffFilter")
+    local dispel = xiv.setting("partyDispellable")
+    if row.statusGroups == groups and row.buffFilter == filter and row.dispelOnly == dispel and row.statusMax == max then
+        return
     end
-    auras:SetAuraGroupFilterString("debuffs", harmful)
+    -- Keep the spell list on its own group. Allocate it once, only when
+    -- requested, so switching to unrestricted buffs never retains a HoT filter.
+    local buffs = statusesShow("buffs")
+    local hots = buffs and filter == "hots"
+    if hots and not row.hasHots then
+        auras:AddAuraGroup("hots", partyList.HELPFUL, { maxFrameCount = max, initializeFrame = initOwn,
+            candidateFilters = { includeSpellIDs = hotIDs }, layout = statusLayout(fit, 3) })
+        row.hasHots = true
+    end
+    auras:SetAuraGroupFilterString("debuffs", dispel and partyList.DISPELLABLE or partyList.HARMFUL)
+    auras:SetAuraGroupFilterString("buffs", filter == "all" and "HELPFUL" or partyList.HELPFUL)
     auras:SetAuraGroupMaxFrameCount("debuffs", max)
     auras:SetAuraGroupMaxFrameCount("buffs", max)
     auras:SetAuraGroupEnabled("debuffs", statusesShow("debuffs"))
-    auras:SetAuraGroupEnabled("buffs", statusesShow("buffs"))
-    auras:SetFlowLayoutMaximumLineSize(2 * max * (fit.w + statusGap(fit)))
+    auras:SetAuraGroupEnabled("buffs", buffs and not hots)
+    if row.hasHots then
+        auras:SetAuraGroupMaxFrameCount("hots", max)
+        auras:SetAuraGroupEnabled("hots", hots)
+    end
+    row.statusGroups, row.buffFilter, row.dispelOnly, row.statusMax = groups, filter, dispel, max
+    if row.unit and displayed(row) then auras:UpdateAllAuras() end
 end
 
 local function fitStatuses()
@@ -1192,19 +1322,20 @@ local function fitStatuses()
         for _, row in ipairs(rows) do
             row.statuses:SetAuraGroupLayout("debuffs", statusLayout(fit, 1))
             row.statuses:SetAuraGroupLayout("buffs", statusLayout(fit, 2))
+            if row.hasHots then row.statuses:SetAuraGroupLayout("hots", statusLayout(fit, 3)) end
         end
         xiv.TargetBar.restyleStatuses()
     end
     partyList.placeStatuses(true)
     for _, row in ipairs(rows) do
-        filterStatuses(row.statuses, fit)
+        filterStatuses(row, fit)
     end
 end
 
 local function restyleRows()
     for _, row in ipairs(partyList.rows) do
         if row.unit then
-            if UnitExists(row.unit) then
+            if displayed(row) and UnitExists(row.unit) then
                 readUnit(row)
             end
         elseif row.sample then
@@ -1222,6 +1353,8 @@ partyList.holder = holder
 for index = 1, partyList.ROWS do
     local row = newRow(holder, index, "AstraPadPartyRow" .. index, partyList.fit)
     row.body:SetScript("OnEvent", onRowEvent)
+    row.body:SetScript("OnShow", showUnit)
+    row.body:SetScript("OnHide", clearPending)
     xiv.Party.prepare(row.tile)
     partyList.rows[index] = row
 end
@@ -1233,15 +1366,22 @@ function partyList.layout()
     end
     partyList.layoutPending = false
     local size = partyList.ROW_SIZE
+    local square = xiv.setting("partyShape") == "square"
     local w, h = xiv.setting("partyWidth"), xiv.setting("partyHeight")
+    if square then
+        w = xiv.setting("partySquareSize")
+        h = w
+    end
     local resized = size.w ~= w or size.h ~= h
     size.w, size.h, size.pitch = w, h, h + partyList.rowGap()
-    local flat = xiv.Theme and xiv.Theme.modern() or false
-    local key = flat and xiv.Theme.skinKey("party") or "xiv"
-    if partyList.skinKey ~= key or partyList.restylePending or resized then
+    local modern = xiv.Theme.modern()
+    local flat = modern or square
+    local key = modern and xiv.Theme.skinKey("party") or "xiv"
+    if partyList.skinKey ~= key or partyList.square ~= square or partyList.restylePending or resized then
         partyList.skinKey = key
+        partyList.square = square
         partyList.flat, partyList.restylePending = flat, false
-        xiv.TargetBar.flat = flat
+        xiv.TargetBar.flat = modern
         for _, row in ipairs(partyList.rows) do styleRow(row, flat) end
         xiv.TargetBar.restyleStatuses()
     end
@@ -1308,9 +1448,9 @@ local function bindLive()
             row:Show()
         end
     end
+    RegisterStateDriver(holder, "visibility", partyList.PARTY_ONLY)
     partyList.live = true
     partyList.layout()
-    RegisterStateDriver(holder, "visibility", partyList.PARTY_ONLY)
     xiv.Party.own = ownEntries()
 end
 
@@ -1444,7 +1584,7 @@ xiv.on("PLAYER_REGEN_DISABLED", stopTest)
 
 local function refreshLive(fn)
     for _, row in ipairs(partyList.rows) do
-        if row.unit then
+        if displayed(row) and UnitExists(row.unit) then
             fn(row)
         end
     end
@@ -1497,10 +1637,7 @@ xiv.on("GROUP_ROSTER_UPDATE", function()
     end
     updateOrder()
     for _, row in ipairs(partyList.rows) do
-        if UnitExists(row.unit) then
-            readUnit(row)
-            row.statuses:UpdateAllAuras()
-        end
+        refreshRosterRow(row)
     end
 end)
 
@@ -1509,11 +1646,11 @@ xiv.on("PLAYER_REGEN_ENABLED", function()
         partyList.testPending = false
         if partyList.testing then applyTest(false) end
     end
-    if partyList.layoutPending then
-        partyList.layout()
-    end
     if partyList.refreshPending then
         partyList.refresh()
+    end
+    if partyList.layoutPending then
+        partyList.layout()
     end
 end)
 
@@ -1531,7 +1668,8 @@ end
 xiv.Appearance.watch(repaint)
 
 xiv.on("PLAYER_ENTERING_WORLD", function()
-    partyList.layout()
+    -- Refresh lays out a live list, including the first time we bind it.
+    if partyList.testing or not partyList.shows() then partyList.layout() end
     partyList.refresh()
 end)
 xiv.on("UI_SCALE_CHANGED", partyList.layout)

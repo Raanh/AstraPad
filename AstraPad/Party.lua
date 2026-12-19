@@ -44,24 +44,31 @@ function party.prepare(tile)
     party.marks[tile] = marks
 end
 
--- Cover the gauge's one-pixel border. The second pixel of a soft pick
--- extends outwards so the health and power fills stay unobstructed.
-local function makeOutline(mark, tile, kind)
+-- The compact gauge has two units of horizontal and three of vertical
+-- padding. Use that space for the D-pad selection, even with no row gap.
+-- A wider dark stroke behind it separates the color from a matching fill.
+local function makeOutline(mark, tile, kind, keyline)
     local parts = {}
     local function edge(first, last, x1, y1, x2, y2, width, height)
-        local t = mark:CreateTexture(nil, "OVERLAY")
+        local t = mark:CreateTexture(nil, keyline and "ARTWORK" or "OVERLAY")
         t:SetPoint(first, tile, first, x1, y1)
         t:SetPoint(last, tile, last, x2, y2)
         if width then t:SetWidth(width) else t:SetHeight(height) end
+        if keyline then xiv.Theme.solid(t, 0.02, 0.025, 0.035, 1) end
         parts[#parts + 1] = t
     end
-    local w = kind == "hard" and 1 or 2
-    local pad = w - 1
-    edge("TOPLEFT", "TOPRIGHT", -pad, pad, pad, pad, nil, w)
-    edge("BOTTOMLEFT", "BOTTOMRIGHT", -pad, -pad, pad, -pad, nil, w)
-    edge("TOPLEFT", "BOTTOMLEFT", -pad, 0, -pad, 0, w)
-    edge("TOPRIGHT", "BOTTOMRIGHT", pad, 0, pad, 0, w)
-    if kind == "both" then edge("TOPLEFT", "BOTTOMLEFT", -6, 2, -6, -2, 3) end
+    local hard = kind == "hard"
+    local x, y = hard and 0 or 2, hard and 0 or 3
+    local w = hard and 1 or (keyline and 4 or 3)
+    edge("TOPLEFT", "TOPRIGHT", -x, y, x, y, nil, w)
+    edge("BOTTOMLEFT", "BOTTOMRIGHT", -x, -y, x, -y, nil, w)
+    edge("TOPLEFT", "BOTTOMLEFT", -x, 0, -x, 0, w)
+    edge("TOPRIGHT", "BOTTOMRIGHT", x, 0, x, 0, w)
+    if kind == "both" then
+        -- Inset the hard target stripe so it also fits edge-aligned tiles.
+        local pad = keyline and 1 or 2
+        edge("TOPLEFT", "BOTTOMLEFT", pad, -pad, pad, pad, keyline and 5 or 3)
+    end
     return parts
 end
 
@@ -84,6 +91,9 @@ function party.restyle(tile, modern)
         mark.plate:SetShown(not modern)
         if modern then
             mark.outline = mark.outline or makeOutline(mark, tile, kind)
+            if kind ~= "hard" and not mark.keyline then
+                mark.keyline = makeOutline(mark, tile, kind, true)
+            end
         else
             -- The Starlight artwork already contains the gold/teal pair.
             -- Remove its baked hue before tinting the beveled selection.
@@ -95,6 +105,9 @@ function party.restyle(tile, modern)
             else
                 mark.plate:SetVertexColor(1, 1, 1)
             end
+        end
+        if mark.keyline then
+            for _, t in ipairs(mark.keyline) do t:SetShown(modern) end
         end
         for i, t in ipairs(mark.outline or {}) do
             t:SetShown(modern)
