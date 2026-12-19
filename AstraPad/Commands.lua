@@ -11,6 +11,7 @@ local function status()
     say(bar.formsSummary())
     say("Controller labels  "..app.Pad.labelStatus())
     say("Gamepad guide  "..app.Guide.status()..prompt("  |  {PAD1} confirms soft target  ")..(app.setting("navConfirm") and "On" or "Off"))
+    if app.ClassWheels then say("Class wheels  "..app.ClassWheels.status) end
     if app.Radial then say(prompt("{PADFORWARD} → {PADRSHOULDER}  /  ")..app.Radial.status) end
     say("Double-tap layout  "..(app.setting("xhbDoubleLayout") == "cross" and "Xross" or "Single line")
         .."  |  Minimap button "..app.Minimap.status())
@@ -62,6 +63,7 @@ local function command(message)
     end
     local cmd, arg = string.lower(message or ""):match("^%s*(%S*)%s*(.-)%s*$")
     if cmd == "status" then return status() end
+    if cmd == "wheel" and app.SpellWheel then return app.SpellWheel.report() end
     if cmd == "errors" then return say(app.Log.blockedSummary()) end
     if cmd == "log" then
         if arg == "on" or arg == "off" then

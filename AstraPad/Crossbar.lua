@@ -153,6 +153,14 @@ crossbar.map = nil
 local APPLY = [[
     local mode = self:GetAttribute("xiv-mode") or "none"
     self:ClearBindings()
+    if self:GetAttribute("ap-wheel") then
+        if mode == "PICK" or (not PlayerInCombat() and (self:GetAttribute("xiv-window") or self:GetAttribute("xiv-editing") == 1)) then
+            self:RunAttribute("ap-close")
+        else
+            self:RunAttribute("ap-bind")
+            return
+        end
+    end
     if mode == "none" then
         return
     end
@@ -297,6 +305,10 @@ local TICK = [[
     local pad = GetGamePadState()
     local held = pad and pad.buttons
     local again = false
+    if self:GetAttribute("ap-wheel") then
+        self:RunAttribute("ap-poll")
+        again = self:GetAttribute("ap-wheel") and true or false
+    end
     for _, side in ipairs(newtable("L", "R")) do
         local armed = self:GetAttribute("xiv-armed-" .. side) or 0
         if armed > 0 then
@@ -428,6 +440,10 @@ local TRIGGER_CORE = [[
     local side, down = ...
     local other = side == "L" and "R" or "L"
     local h = self
+    if down and h:GetAttribute("ap-wheel") then
+        h:RunAttribute("ap-close")
+        h:RunAttribute("xiv-apply")
+    end
     h:SetAttribute("xiv-press", side .. (down and " down" or " up"))
     local pad = GetGamePadState()
     local held = pad and pad.buttons
@@ -534,6 +550,10 @@ local TRIGGER = [[
 
 local SETKEY = [[
     local h = owner
+    if down and h:GetAttribute("ap-wheel") then
+        h:RunAttribute("ap-close")
+        h:RunAttribute("xiv-apply")
+    end
     if h:GetAttribute("xiv-setchange") ~= 1 then
         return
     end
@@ -673,7 +693,17 @@ local PRESS = [[
         local action = self:GetAttribute("action")
         if action then
             local kind, id = GetActionInfo(action)
-            if kind == "spell" and owner:GetAttribute("xiv-attackhold") == 1 and owner:GetAttribute("xiv-hold-" .. id) then
+            if kind == "flyout" then
+                -- A group is never a cast or a delegated native popup click.
+                if id and owner:GetAttribute("ap-ready-" .. id) then
+                    local mode = owner:GetAttribute("xiv-mode")
+                    owner:RunAttribute("ap-open", id, action, self:GetAttribute("ap-index"), mode)
+                    if owner:GetAttribute("xiv-wxonce") == 1 and (mode == "WXL" or mode == "WXR") then
+                        owner:RunAttribute("xiv-finish", mode)
+                    end
+                end
+                return false
+            elseif kind == "spell" and owner:GetAttribute("xiv-attackhold") == 1 and owner:GetAttribute("xiv-hold-" .. id) then
                 remap = owner:GetAttribute("xiv-hold-" .. id)
             elseif kind == "spell" and owner:GetAttribute("xiv-autoattack") == 1 and not owner:GetAttribute("xiv-calm-" .. id)
                 and IsSpellHarmful(id) and SecureCmdOptionParse("[@target,harm,nodead,nostealth] 1; 0") == "1" then
@@ -690,7 +720,11 @@ local PRESS = [[
 ]]
 
 local PRESS_AFTER = [[
-    local h = owner
+    owner:RunAttribute("xiv-finish", message)
+]]
+
+local FINISH = [[
+    local h, message = self, ...
     if h:GetAttribute("xiv-mode") ~= message then
         return
     end
@@ -971,6 +1005,7 @@ local function stuckSides(mode)
 end
 
 local function lostKeys(header, mode)
+    if header:GetAttribute("ap-wheel") then return "" end
     local fight = InCombatLockdown()
     if header:GetAttribute("xiv-editing") == 1 and not fight then
         return ""
@@ -1066,6 +1101,10 @@ local function logAttribute(name, value)
 end
 
 local function onAttribute(_, name, value)
+    if (name == "ap-wheel" or name == "ap-choice") and xiv.SpellWheel then
+        xiv.SpellWheel.changed(name, value)
+        return
+    end
     if not crossbar.WATCHED[name] then
         return
     end
@@ -1116,6 +1155,7 @@ function crossbar.build()
     header:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -10, 10)
     header:SetAttribute("xiv-apply", APPLY)
     header:SetAttribute("xiv-trigger", TRIGGER_CORE)
+    header:SetAttribute("xiv-finish", FINISH)
     header:SetAttribute("xiv-sync", SYNC)
     header:SetAttribute("xiv-unpick", UNPICK)
     header:SetAttribute("xiv-step", STEP)
@@ -1147,6 +1187,7 @@ function crossbar.build()
     header:SetFrameRef("xiv-cast", cast)
     for index = 1, crossbar.SLOTS do
         local press = makeButton("AstraPadPress" .. index, header, PRESS, PRESS_AFTER)
+        press:SetAttribute("ap-index", index)
         press:SetAttribute("*type-xivharm", "macro")
         press:SetAttribute("*macrotext-xivharm", crossbar.START_ATTACK .. crossbar.CAST_CLICK)
         press:SetAttribute("*type-xivattack", "macro")
@@ -1251,6 +1292,7 @@ end
 local function flushCycle()
     if cyclePending and crossbar.enabled and not InCombatLockdown() then
         crossbar.configureCycle()
+        if xiv.SpellWheel then xiv.SpellWheel.prepare() end
     end
 end
 
@@ -1560,6 +1602,7 @@ function crossbar.enable()
     end
     crossbar.configure()
     crossbar.enabled = true
+    if xiv.SpellWheel then xiv.SpellWheel.prepare() end
     crossbar.claim()
     crossbar.hideNative(true)
     crossbar.notify()
@@ -1574,6 +1617,7 @@ function crossbar.disable()
     end
     crossbar.wanted = nil
     crossbar.enabled = false
+    if xiv.SpellWheel then xiv.SpellWheel.disable() end
     cyclePending, devicePending = nil, nil
     xiv.Binds.release("xhb-triggers")
     xiv.Binds.release("xhb-setkey")
@@ -1602,6 +1646,7 @@ function crossbar.refresh()
     end
     crossbar.wanted = nil
     crossbar.configure()
+    if xiv.SpellWheel then xiv.SpellWheel.prepare() end
     SecureHandlerExecute(crossbar.header, [[self:RunAttribute("xiv-apply")]])
     crossbar.claim()
     crossbar.notify()
@@ -1644,6 +1689,7 @@ function crossbar.describe()
             .. tostring(xiv.setting("xhbRLBar")) .. ")",
         xiv.Pad.status() .. "; triggers held: " .. tostring(header and header:GetAttribute("xiv-mods") or "none"),
         describeSlots(),
+        "Spell wheel  " .. (xiv.SpellWheel and xiv.SpellWheel.ready and "ready" or "unavailable"),
         xiv.Binds.describe(),
     }
     return lines
@@ -1652,7 +1698,7 @@ end
 xiv.Binds.onCommit(function(game)
     crossbar.setWindow(game)
     local header = crossbar.header
-    if crossbar.enabled and header and header:GetAttribute("xiv-mode") ~= "none" then
+    if crossbar.enabled and header and (header:GetAttribute("xiv-mode") ~= "none" or header:GetAttribute("ap-wheel")) then
         SecureHandlerExecute(header, [[self:RunAttribute("xiv-apply")]])
     end
 end)

@@ -179,3 +179,76 @@ texture("Menu/Veil",512,256) { c in
     light(c,CGPoint(x:392,y:118),225,[ink(0x0C1424,0.88),ink(0x0B101D,0.63),ink(0x0B101D,0)])
     c.restoreGState()
 }
+
+// The spell dial is shown at 256 UI units. Keep the 60-unit selection radius
+// and eight sectors aligned with the game's stick directions, even for gaps.
+texture("Menu/SpellWheel",512,512) { c in
+    c.scaleBy(x:0.5,y:0.5)
+    seed = 814
+    light(c,hub,492,[ink(0,0.96),ink(0,0.95),ink(0,0.87),ink(0,0)])
+    shine(c,hub,418,[0x070709,0x151016])
+    shine(c,hub,413,bronze)
+    shine(c,hub,407,brass)
+    shine(c,hub,404,bronze,true)
+    shine(c,hub,398,[0x0B0B11,0x291E1B])
+    shine(c,hub,394,steel)
+    metalDust(c,hub,409,30,6400)
+    for i in 0..<128 {
+        let a = CGFloat(i)*tau/128
+        let outer: CGFloat = i%4 == 0 ? 393 : 387
+        line(c,at(hub,375,a),at(hub,outer,a),ink(0x00010A,0.85),5)
+        line(c,at(hub,375,a),at(hub,outer,a),ink(0xFFD58D,0.64),2)
+    }
+    shine(c,hub,377,brass,true)
+    shine(c,hub,373,bronze)
+    sky(c,hub,368,950)
+
+    for i in 0..<8 {
+        let a = CGFloat(i)*tau/8
+        let mid = a + tau/16
+        line(c,at(hub,108,mid),at(hub,373,mid),ink(0x05060D,0.92),9)
+        line(c,at(hub,108,mid),at(hub,373,mid),ink(0xD29044,0.66),3)
+        let pin = at(hub,370,mid)
+        shine(c,pin,9,[0x0A0805,0x19131B])
+        shine(c,pin,6,brass)
+
+        let point = at(hub,240,a)
+        light(c,point,70,[ink(0x76A5DC,0.19),ink(0x689EFF,0.06),ink(0x528DFF,0)])
+        star(c,point,15,0xA7D6FF)
+        spike(c,at(hub,398,a),a,i%2 == 0 ? 15 : 11,i%2 == 0 ? 55 : 32)
+    }
+
+    shine(c,hub,118,[0x06080D,0x22140F])
+    shine(c,hub,114,bronze)
+    shine(c,hub,110,brass,true)
+    shine(c,hub,106,bronze,true)
+    sky(c,hub,100,90)
+    star(c,at(hub,110,-tau/8),12)
+    star(c,at(hub,110,tau*3/8),7)
+}
+
+// White light takes the current theme's accent at runtime. The pointer sits
+// beyond the spell icon so it stays visible as the highlighted icon grows.
+texture("Menu/SpellFocus",512,512) { c in
+    c.scaleBy(x:0.5,y:0.5)
+    let half = tau/16 - 0.008
+    let arc = (0...60).map {at(hub,369,CGFloat($0)/30*half-half)}
+        + (0...60).map {at(hub,116,half-CGFloat($0)/30*half)}
+    c.saveGState()
+    path(c,arc)
+    c.clip()
+    light(c,at(hub,332,0),280,[ink(0xFFFFFF,0.78),ink(0xFFFFFF,0.41),ink(0xFFFFFF,0.08)])
+    path(c,arc)
+    c.setLineWidth(10)
+    c.setStrokeColor(ink(0xFFFFFF,0.89))
+    c.strokePath()
+    c.restoreGState()
+    let tip = [at(hub,358,-0.080),at(hub,325,0),at(hub,358,0.080),at(hub,347,0)]
+    path(c,tip)
+    c.setStrokeColor(ink(0,0.78))
+    c.setLineWidth(7)
+    c.strokePath()
+    path(c,tip)
+    c.setFillColor(ink(0xFFFFFF))
+    c.fillPath()
+}

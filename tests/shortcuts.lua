@@ -86,6 +86,24 @@ state.layer = false
 changed()
 stopped()
 
+-- Native flyouts are core bindings and may appear between zoom frames.
+local native
+app.ClassWheels={current=function() return native end}
+start()
+native=true
+assert(receiver:OnGamepadStick("Camera",0,.75),"first native input must propagate")
+stopped()
+changed()
+stopped()
+native=nil
+start()
+native=true
+tick()
+stopped()
+native=nil
+app.ClassWheels=nil
+print("PASS: shoulder zoom yields the first right-stick event to the native wheel")
+
 for _, event in ipairs({"GAME_PAD_DISCONNECTED", "GAME_PAD_CONFIGS_CHANGED",
     "GAME_PAD_ACTIVE_CHANGED", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT"}) do
     start()

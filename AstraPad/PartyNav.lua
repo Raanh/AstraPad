@@ -67,7 +67,7 @@ local ROSTER = [[
     self:ClearBindings()
     self:RunAttribute("xiv-bind-steps")
     local bar = self:GetFrameRef("crossbar")
-    if bar and bar:GetAttribute("xiv-mode") ~= "none" then
+    if bar and (bar:GetAttribute("xiv-mode") ~= "none" or bar:GetAttribute("ap-wheel")) then
         bar:RunAttribute("xiv-apply")
     end
 ]]
@@ -81,7 +81,7 @@ local FIGHT = [[
     self:RunAttribute("xiv-bind-steps")
     self:RunAttribute("xiv-bind-pick")
     local bar = self:GetFrameRef("crossbar")
-    if bar and bar:GetAttribute("xiv-mode") ~= "none" then
+    if bar and (bar:GetAttribute("xiv-mode") ~= "none" or bar:GetAttribute("ap-wheel")) then
         bar:RunAttribute("xiv-apply")
     end
 ]]
@@ -145,7 +145,7 @@ local STEP = [[
         h:RunAttribute("xiv-bind-pick")
         -- Four-button double taps leave the D-pad free for a new pick.
         -- Keep the held bar's face actions above temporary A and B.
-        if bar and bar:GetAttribute("xiv-mode") ~= "none" then
+        if bar and (bar:GetAttribute("xiv-mode") ~= "none" or bar:GetAttribute("ap-wheel")) then
             bar:RunAttribute("xiv-apply")
         end
         return false
@@ -300,7 +300,7 @@ local function syncKeys(game)
         self:RunAttribute("xiv-bind-steps")
         self:RunAttribute("xiv-bind-pick")
         local bar = self:GetFrameRef("crossbar")
-        if bar and bar:GetAttribute("xiv-mode") ~= "none" then
+        if bar and (bar:GetAttribute("xiv-mode") ~= "none" or bar:GetAttribute("ap-wheel")) then
             bar:RunAttribute("xiv-apply")
         end
     ]])

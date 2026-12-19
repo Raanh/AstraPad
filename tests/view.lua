@@ -781,3 +781,355 @@ do
     view.refresh()
     print("PASS: both legacy cooldown formats and range metadata after spell, item, macro and empty transitions")
 end
+
+-- Exercise an unprotected visual with sparse sectors and a scaled slot.
+do
+    function Frame:EnableMouse(enabled) self.mouse=enabled end
+    function Frame:EnableGamePadStick(on) self.capturesStick=on end
+    assert(loadfile("AstraPad/SpellWheel.lua"))("AstraPad",app)
+    local wheel = app.SpellWheel
+    local demons = {id=77, title="Summon Demon", icon=3077, slots={
+        [1]={spell=688,name="Imp",icon=301},
+        [3]={spell=697,name="Voidwalker",icon=303},
+    }}
+    UIParent:SetScale(.6)
+    app.store("xhbWXSeparate",true)
+    app.store("xhbWX8",false)
+    app.store("xhbShowTop",false)
+    app.store("xhbDoubleLayout","cross")
+    app.store("xhbXrossScale",70)
+    for _,key in ipairs({"forever","blizzard","classic","ellesmere","xiv","forever"}) do
+        look=key
+        app.store("style",key=="xiv" and "xiv" or "modern")
+        theme.refresh()
+        for mode,group in pairs({L="mainL",R="mainR",WXL="topL",WXR="topR",LR="both",RL="both"}) do
+            attributes["xiv-mode"]=mode
+            view.refresh()
+            local index = (mode=="WXL" or mode=="WXR") and 7 or 2
+            local anchor = view.groups[group].slots[index]
+            assert(view.slotForPress(index,mode)==anchor)
+            local ratio = anchor:GetEffectiveScale()/UIParent:GetEffectiveScale()
+            function anchor:GetCenter() return 360/ratio,300/ratio end
+            assert(wheel.openVisual(demons,index,mode))
+            local f = wheel.frame
+            assert(f.parent==UIParent and not f.mouse and f.capturesStick)
+            assert(f.scripts.OnGamepadStick(f,"Movement") and not f.scripts.OnGamepadStick(f,"Camera"))
+            app.ClassWheels={current=function() return true end}
+            assert(f.scripts.OnGamepadStick(f,"Camera"),"native wheel always has priority")
+            app.ClassWheels=nil
+            local p = f.points[1]
+            assert(#f.points==1 and p[1]=="CENTER" and p[2]==UIParent and p[3]=="BOTTOMLEFT")
+            assert(math.abs(p[4]-360)<.001 and math.abs(p[5]-300)<.001, "Wrong scaled anchor for "..mode)
+            assert(f.shown and f.label.text=="Summon Demon" and f.hub.tex==3077)
+            assert(wheel.owner==77 and not wheel.selected and not f.focus.shown)
+            assert(not f.slots[2].shown and f.slots[3].shown)
+            assert(f.slots[1].points[1][5]==60 and f.slots[3].points[1][4]==60)
+            assert(f.slots[1].look==key)
+            attributes["xiv-mode"]="none"
+            view.refresh()
+            function anchor:GetCenter() error("Anchor was sampled after trigger release") end
+            local before=created
+            wheel.highlight(3)
+            assert(f.points[1]==p and wheel.selected==3 and f.focus.shown)
+            assert(f.label.text=="Voidwalker" and f.hub.tex==303)
+            assert(f.slots[3].scale>1 and f.slots[1].alpha<1)
+            wheel.highlight(2)
+            assert(not wheel.selected and not f.focus.shown and f.label.text=="Summon Demon")
+            wheel.highlight(1)
+            assert(f.label.text=="Imp" and f.hub.tex==301)
+            wheel.highlight(nil)
+            assert(not wheel.selected and not f.focus.shown and f.hub.tex==3077)
+            assert(created==before)
+            wheel.stop()
+            assert(not f.shown and not wheel.owner and not wheel.selected)
+            assert(not f.capturesStick and f.scripts.OnGamepadStick(f,"Camera"))
+        end
+    end
+    local anchor = view.groups.mainL.slots[2]
+    local ratio = anchor:GetEffectiveScale()/UIParent:GetEffectiveScale()
+    local f = wheel.frame
+    for _,y in ipairs({105,0,320}) do
+        function anchor:GetCenter() return 420/ratio,y/ratio end
+        assert(wheel.openVisual(demons,2,"L"))
+        local scale = math.max(.70,math.min(1,y/(f.height/2)))
+        assert(math.abs(f.scale-scale)<.001 and math.abs(f.points[1][4]*scale-420)<.001)
+        assert(math.abs(f.points[1][5]*scale-math.max(y,scale*f.height/2))<.001)
+        assert(f.nameplate.points[1][1]==(y<150 and "BOTTOM" or "TOP"),"Low bar label should flip above")
+    end
+    function anchor:GetCenter() return 100/ratio,300/ratio end
+    assert(wheel.openVisual(demons,2,"L"))
+    assert(math.abs(f.points[1][4]*f.scale-100)<.001 and math.abs(f.points[1][5]*f.scale-300)<.001)
+    demons.slots[3].name=string.rep("x",50)
+    wheel.highlight(3)
+    assert(f.points[1][4]+f.nameplate.points[1][4]>=f.nameplate.width/2)
+    assert(not wheel.openVisual({id=77,slots={}},2,"L") and not f.shown)
+    assert(not wheel.openVisual(demons,2,"none") and not f.shown)
+    function anchor:GetCenter() return nil,nil end
+    assert(not wheel.openVisual(demons,2,"L") and not f.shown)
+    print("PASS: scaled spell wheel in six modes, trigger release, edges, sparse directions and five looks")
+end
+
+local function checkClassGlyph(badge, cell)
+    assert(badge and badge.shown and not badge.mouse)
+    local glyph = badge.glyph
+    assert(glyph.tex:find("Menu\\ClassGlyphs",1,true))
+    local u,v = (cell-1)%4/4, math.floor((cell-1)/4)/2
+    local uv = glyph.uv
+    assert(uv[1]==u and uv[2]==u+.25 and uv[3]==v and uv[4]==v+.5, "Wrong class glyph "..cell)
+end
+
+-- Native class wheels use the launcher's center after WoW reapplies its own
+-- anchors. Model screen insets here and leave real frame behavior to the client.
+do
+    AstraPadDB = {buttonHints="shapes",xhbShowTop=true,xhbDoubleLayout="line"}
+    UIParent:SetScale(.7)
+    UIParent:SetSize(1680,1080)
+    local upper, left = 315,480
+    function view.root:GetLeft() return left/self.scale end
+    function view.root:GetTop() return upper/self.scale end
+    local combat,writes = false,0
+    function InCombatLockdown() return combat end
+    function UnitClassBase() return "WARLOCK" end
+    local function launcher(clamped)
+        local f = new()
+        f:SetSize(38,38)
+        f.clamped,f.insets = clamped,{2,3,4,5}
+        function f:GetClampRectInsets() return unpack(self.insets) end
+        function f:IsClampedToScreen() return self.clamped end
+        function f:SetClampedToScreen(v)
+            assert(not combat,"changed protected button in combat")
+            self.clamped = v
+            writes = writes+1
+        end
+        function f:SetClampRectInsets(...)
+            assert(not combat,"changed protected insets in combat")
+            self.insets = {...}
+            writes = writes+1
+        end
+        function f:open()
+            -- A fresh center from the stock bar each press, near the bottom.
+            local x,y=840,45
+            if self.clamped then
+                local l,r,t,b = unpack(self.insets)
+                x = math.max(self.width/2-l,math.min(x,UIParent.width-r-self.width/2))
+                y = math.max(self.height/2-b,math.min(y,UIParent.height-t-self.height/2))
+            end
+            return x,y
+        end
+        return f
+    end
+    local l,r=launcher(false),launcher(true)
+    GamepadMainActionBarFrame = {PageUnit={LeftClassAction=l, RightClassAction=r}}
+    local make,medals = CreateFrame,{}
+    function CreateFrame(kind,name,parent,...)
+        local f=make(kind,name,parent,...)
+        if parent==view.main then medals[#medals+1]=f end
+        return f
+    end
+    attributes["xiv-mode"]="none"
+    view.preview,edit.active = false,false
+    bar.lastError = nil
+    assert(loadfile("AstraPad/ClassWheels.lua"))("AstraPad",app)
+    view.refresh()
+    assert(not bar.lastError,bar.lastError)
+    assert(#medals==2 and medals[1].hint.text=="L1+L2" and medals[2].hint.text=="R1+R2")
+    checkClassGlyph(medals[1],1)
+    checkClassGlyph(medals[2],2)
+    assert(medals[1].points[1][5]<0 and medals[2].points[1][5]<0,"fit between double-tap rows")
+    assert(l.clamped and r.clamped and not next(l.scripts) and not next(r.scripts))
+    assert(not next(l.points) and not next(r.points))
+    local stable=writes
+    view.refresh()
+    assert(stable==writes and #medals==2,"no duplicate clamps or textures")
+    local function checkBadgeSkin(key,missing)
+        look = key
+        app.store("style",key=="xiv" and "xiv" or "modern")
+        theme.refresh()
+        assert(not bar.lastError,bar.lastError)
+        local masked = (key=="forever" or key=="blizzard") and not missing
+        local native = masked or key=="classic"
+        for i,f in ipairs(medals) do
+            checkClassGlyph(f,i)
+            assert(f.look==key and f.gloss.shown==(key=="xiv"))
+            assert(f.edge.shown==(not native and key~="xiv"),"Double or missing badge edge")
+            assert(f.skin.native==native and (f.skin.ring and f.skin.ring.shown or false)==native)
+            local mask = key=="xiv" and f.mask or masked and f.skin.roundMask or nil
+            assert(f.icon.mask==mask,"Stale class badge mask")
+            if masked then assert(mask and f.skin.ring.height==f.height,"Stale badge size") end
+            if key=="xiv" then
+                assert(mask and mask.tex==view.MASK)
+                color(f.hint,unpack(view.LABEL_COLOR))
+            else
+                color(f.hint,theme.accent())
+                color(f.icon,theme.background())
+            end
+        end
+    end
+    local buttonSize = app.setting("xhbButton")
+    for pass=1,2 do
+        local initial = created
+        for _,key in ipairs({"classic","blizzard","xiv","forever","ellesmere"}) do checkBadgeSkin(key) end
+        if pass==2 then assert(created==initial,"Skin changes recreated class badge regions") end
+    end
+    local atlas = C_Texture.GetAtlasInfo
+    C_Texture.GetAtlasInfo = function() return nil end
+    checkBadgeSkin("forever",true)
+    C_Texture.GetAtlasInfo = atlas
+    app.store("xhbButton",28)
+    checkBadgeSkin("blizzard")
+    local small = medals[1].height
+    app.store("xhbButton",64)
+    checkBadgeSkin("blizzard")
+    assert(medals[1].height>small)
+    app.store("xhbButton",buttonSize)
+    checkBadgeSkin("ellesmere")
+    print("PASS: class badges follow all five hotbar looks, resize and fall back cleanly without a stock atlas")
+    for _,layout in ipairs({"line","cross"}) do
+        app.store("xhbDoubleLayout",layout)
+        for _,scale in ipairs({65,100,150}) do
+            app.store("xhbScale",scale)
+            app.store("xhbShowTop",true)
+            view.refresh()
+            local g,k = view.geo,view.root.scale
+            local lx,ly = l:open()
+            local rx,ry = r:open()
+            assert(math.abs(lx-left-g.mainL[1]*k)<2 and math.abs(rx-left-g.mainR[1]*k)<2)
+            assert(ly-100>upper and ry-100>upper,"wheel must clear the upper row")
+            app.store("xhbShowTop",false)
+            view.refresh()
+            local _,lower=l:open()
+            assert(lower < ly and lower-100>upper-g.mainTop*k,"hidden row releases space")
+            attributes["xiv-mode"]="WXL"
+            view.refresh()
+            local _,raised=l:open()
+            local _,right=r:open()
+            assert(raised==ly and right==lower,"only the active double-tap side rises")
+            attributes["xiv-mode"]="none"
+        end
+    end
+    assert(not bar.lastError,bar.lastError)
+    print("PASS: class wheels clear line and Xross rows, track each bank and reuse the native launchers")
+    app.store("xhbScale",100)
+    app.store("xhbShowTop",true)
+    app.store("xhbWXSeparate",true)
+    function view.tops.L:GetCenter() return left+view.geo.mainL[1],upper+35 end
+    function view.tops.R:GetCenter() return 1590,upper+35 end
+    view.refresh()
+    local _,ay=l:open()
+    local _,by=r:open()
+    assert(ay-100>upper+35+view.geo.topHeight/2 and by-100<upper,"overlapping detached row")
+    app.store("xhbWXSeparate",false)
+    left,upper=-250,1030
+    view.refresh()
+    local x,y=l:open()
+    assert(x>=100 and y>=100 and y+100<upper-view.geo.mainTop-view.geo.diamondH,"top-edge fallback")
+    attributes["xiv-mode"]="PICK"
+    view.refresh()
+    assert(not medals[1].shown and not medals[2].shown,"clear shoulder panels")
+    attributes["xiv-mode"]="none"
+    r:Hide()
+    view.refresh()
+    assert(medals[1].shown and not medals[2].shown,"only available actions")
+    r:Show()
+    left,upper=480,315
+    view.refresh()
+    stable=writes
+    combat=true
+    upper=400
+    view.refresh()
+    assert(stable==writes and not bar.lastError,bar.lastError)
+    combat=false
+    app.ClassWheels.refresh()
+    local _,adjusted=l:open()
+    assert(writes>stable and adjusted-100>400,"deferred geometry")
+    app.store("xhbClassWheels",false)
+    view.refresh()
+    assert(not medals[1].shown and not medals[2].shown)
+    assert(not l.clamped and r.clamped and table.concat(l.insets,",")=="2,3,4,5" and table.concat(r.insets,",")=="2,3,4,5")
+    assert(app.ClassWheels.status=="WoW default")
+    app.store("xhbClassWheels",true)
+    view.refresh()
+    bar.enabled=false
+    view.refresh()
+    assert(not l.clamped and table.concat(r.insets,",")=="2,3,4,5" and not bar.lastError,bar.lastError)
+    CreateFrame = make
+    print("PASS: class wheel edge fallback, detached bars, combat deferral, native settings restored on opt-out and disable")
+end
+
+do
+    local make = CreateFrame
+    local badges
+    function CreateFrame(kind,name,parent,...)
+        local f = make(kind,name,parent,...)
+        if parent == view.main then badges[#badges+1]=f end
+        return f
+    end
+    for _,test in ipairs({{"HUNTER",3,4},{"DRUID",5},{"PALADIN",6},{"WARRIOR",nil,7},{"MAGE"}}) do
+        function UnitClassBase() return test[1] end
+        -- A client without the clamp API should still show the right marker.
+        badges = {}
+        GamepadMainActionBarFrame = {PageUnit={LeftClassAction=new(),RightClassAction=new()}}
+        assert(loadfile("AstraPad/ClassWheels.lua"))("AstraPad",app)
+        bar.enabled = true
+        view.refresh()
+        assert(not bar.lastError,bar.lastError)
+        local n = 0
+        for side,chord in ipairs({"L1+L2","R1+R2"}) do
+            if test[side+1] then
+                n = n+1
+                checkClassGlyph(badges[n],test[side+1])
+                assert(badges[n].hint.text==chord)
+                assert(app.ClassWheels.status:find("Icons only"))
+            end
+        end
+        assert(#badges==n,"Unexpected class badge for "..test[1])
+        bar.enabled=false
+        view.refresh()
+    end
+    CreateFrame = make
+    print("PASS: class-specific shortcuts, unsupported classes and safe fallback with no clamp API")
+end
+
+-- Read-only observations from native pet wheels, including the case where
+-- the game waits for a centered right stick. No Blizzard code is called.
+do
+    local x,y=0,.8
+    local last
+    app.say=function(text) last=text end
+    C_CVar={GetCVar=function(name) assert(name=="GamePadStickAxisButtons"); return "0" end}
+    C_GamePad={
+        StickIndexToConfigName=function(i) return i==0 and "Movement" or "Camera" end,
+        GetDeviceMappedState=function()
+            return {stickCount=2,sticks={{x=1,y=0},{x=x,y=y}}}
+        end,
+    }
+    inputBindingAxisListener={right={waitForCentering=true}}
+    local commands,spells=new(),new()
+    commands.SelectionIndicator=new()
+    spells.SelectionIndicator=new()
+    commands.SelectionIndicator:Hide()
+    spells:Hide()
+    GamepadPetActionFlyout,GamepadPetSpellFlyout=commands,spells
+    local wheels=app.ClassWheels
+    assert(wheels.current()==commands)
+    wheels.observe()
+    wheels.report()
+    assert(last:find("Pet commands") and last:find("80%%") and last:find("waiting for stick center"),last)
+    y=0
+    inputBindingAxisListener.right.waitForCentering=nil
+    wheels.observe()
+    commands:Hide()
+    wheels.observe()
+    wheels.report()
+    assert(last:find("centered, no highlight"),last)
+    x,y=.6,.8
+    spells:Show()
+    assert(wheels.current()==spells)
+    wheels.observe()
+    spells:Hide()
+    wheels.observe()
+    wheels.report()
+    assert(last:find("Pet abilities") and last:find("100%%") and last:find("highlight seen"),last)
+    assert(not wheels.current() and not next(commands.scripts) and not next(spells.scripts))
+    print("PASS: native pet command and spell diagnostics retain movement, centering and highlight state")
+end

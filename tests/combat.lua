@@ -329,6 +329,108 @@ do
     print("PASS: sorted secure traversal, heals on tank and self, hostile targeting and mid-combat departures")
 end
 
+-- Load the real input path with a minimal renderer. All protected writes
+-- during combat must come from the wrapped physical clicks/state snippets.
+local stick = {x=0,y=0}
+local axisMode = "0"
+C_CVar = {
+    GetCVar = function(name) return name == "GamePadStickAxisButtons" and axisMode or GetCVar(name) end,
+    SetTempCVar = function(name,v) assert(not combat and name=="GamePadStickAxisButtons"); axisMode=v end,
+    RemoveTempCVar = function(name) assert(not combat and name=="GamePadStickAxisButtons"); axisMode="0" end,
+}
+function GetGamePadState() return {buttons=held,sticks={{},stick}} end
+function GetFlyoutInfo(id)
+    assert(not combat)
+    if id == 10 then return "Summon Demon","",6,true end
+end
+function GetFlyoutSlotInfo(_,index)
+    local spells = {{688,688,true,"Imp",0},{689,689,true,"Imp",0},{690,690,false,"Succubus",0},
+                    {697,701,true,"Voidwalker",0},{702,702,true,"Off spec",5},{703,703,true,"Pet",0}}
+    return unpack(spells[index])
+end
+function GetCallPetSpellInfo(id) if id==703 then return 1,"" end end
+C_Spell.GetSpellTexture = function(id) return id+100 end
+assert(loadfile("AstraPad/SpellWheel.lua"))("AstraPad",app)
+local wheel = app.SpellWheel
+wheel.openVisual = function(list,index,mode)
+    wheel.owner,wheel.list,wheel.index,wheel.mode = list.id,list,index,mode
+    return true
+end
+wheel.highlight = function(index) wheel.selected=index end
+local groupSlot = bar.slotFor(1,"L",7)
+actions[groupSlot] = {"flyout",10}
+wheel.prepare()
+assert(wheel.ready and not wheel.axes and axisMode=="0",bar.lastError)
+assert(header:GetAttribute("ap-ready-10"),bar.lastError)
+do
+    local timer,apply = C_Timer.After,C_GamePad.ApplyConfigs
+    local pending,changes = nil,0
+    C_Timer.After = function(delay,fn)
+        assert(delay==0 and not pending)
+        pending = fn
+    end
+    C_GamePad.ApplyConfigs = function() assert(not combat); changes = changes+1 end
+    local function flush()
+        local fn = assert(pending)
+        pending = nil
+        fn()
+    end
+    local function open()
+        header:RunAttribute("ap-open",10,groupSlot,7,"L")
+    end
+    local function close()
+        header:RunAttribute("ap-close")
+        header:RunAttribute("xiv-apply")
+    end
+    open()
+    equal(axisMode,"0","no global controller changes from protected click")
+    close()
+    flush()
+    equal(changes,0,"cancel before the next frame leaves settings alone")
+    open()
+    flush()
+    assert(wheel.axes and axisMode=="1")
+    wheel.prepare()
+    equal(changes,1,"refresh while open does not reapply gamepad settings")
+    close()
+    flush()
+    equal(axisMode,"0","release digital buttons with spell group still assigned")
+    equal(changes,2,"restore original controller setting once")
+    app.ClassWheels={current=function() return true end}
+    open()
+    flush()
+    equal(axisMode,"0","native flyout retains analog input")
+    wheel.yieldToNative()
+    flush()
+    equal(wheel.owner,nil,"custom wheel dismissed for native flyout")
+    app.ClassWheels=nil
+    open()
+    flush()
+    combat=true
+    close()
+    flush()
+    equal(axisMode,"1","no writes during lockdown")
+    combat=false
+    for _,fn in ipairs(app.handlers.PLAYER_REGEN_ENABLED) do fn("PLAYER_REGEN_ENABLED") end
+    equal(axisMode,"0","restore after combat")
+    combat=true
+    open()
+    flush()
+    assert(not wheel.axes and axisMode=="0","use confirm when opening in combat")
+    close()
+    flush()
+    combat=false
+    axisMode="1"
+    open()
+    flush()
+    close()
+    flush()
+    equal(axisMode,"1","preserve player's existing digital mode")
+    equal(changes,4,"existing player setting left alone")
+    C_Timer.After,C_GamePad.ApplyConfigs=timer,apply
+    print("PASS: virtual stick directions only during active spell wheel, native priority and deferred cleanup")
+end
+
 setCombat(true)
 equal(binding("PADFORWARD"), nil, "Start stays with WoW")
 equal(binding("PADBACK"), nil, "Back outside the hotbar")
@@ -347,6 +449,102 @@ assert(AstraPadNavRight:GetAttribute("macrotext"):find("/targetenemy", 1, true))
 equal(nav.pick(), "party1", "cycling enemies keeps selection")
 trigger(LT, true, "L")
 slots(1, "L")
+do
+    local up,right = "PADRSTICKUP","PADRSTICKRIGHT"
+    local function open()
+        local _,continued = click(B,true)
+        equal(continued,false,"suppress ordinary flyout action")
+        equal(wheel.owner,10,"custom wheel visible")
+        equal(wheel.index,7,"opening slot")
+        equal(wheel.mode,"L","opening mode")
+        click(B,false)
+        equal(wheel.owner,10,"opening key release ignored")
+        equal(nav.pick(),"party1","preserve soft selection")
+    end
+    local function press(key,down,spell)
+        local button = _G[assert(binding(key),key)]
+        local _,continued = click(key,down)
+        equal(continued,spell~=nil,key.." secure action")
+        equal(button:GetAttribute("spell"),spell,key.." spell")
+        equal(button:GetAttribute("type"),spell and "spell" or nil,key.." action type")
+        if spell then
+            equal(button:GetAttribute("useOnKeyDown"),down,"physical cast edge")
+            equal(wheel.owner,nil,"wheel closed")
+        end
+    end
+    open()
+    equal(wheel.list.slots[1].spell,689,"highest learned rank")
+    equal(wheel.list.slots[3].icon,801,"overridden spell texture")
+    assert(not wheel.list.slots[2] and not wheel.list.slots[4] and not wheel.list.slots[5])
+    equal(binding("ALT-CTRL-"..up),binding(up),"modifier variants")
+    press(up,false)
+    stick.y=1
+    press(up,true)
+    equal(wheel.selected,1,"up highlight")
+    stick.y=0
+    press(up,false,689)
+    slots(1,"L")
+    equal(binding(up),nil,"camera keys restored")
+    print("PASS: secure spell wheel opens on a grouped slot, skips unavailable spells and casts once on release")
+
+    open()
+    stick.x,stick.y=.7,.7
+    press(up,true)
+    press(right,true)
+    equal(wheel.selected,2,"empty diagonal")
+    stick.x,stick.y=0,0
+    press(up,false)
+    press(right,false)
+    equal(wheel.owner,10,"no cast on a gap")
+    stick.y=1
+    press(up,true)
+    stick.x,stick.y=.7,.7
+    press(right,true)
+    stick.x,stick.y=1,0
+    press(up,false)
+    state(header,"xivtick","idle")
+    equal(wheel.selected,3,"sweep to the right")
+    stick.x=0
+    press(right,false,697)
+    open()
+    press("PADDRIGHT",true)
+    equal(wheel.selected,1,"cycle to first")
+    press("PADDRIGHT",true)
+    equal(wheel.selected,3,"skip gap")
+    press("PAD1",true,697)
+    open()
+    press(B,true)
+    equal(wheel.owner,nil,"circle cancels")
+    equal(nav.pick(),"party1","cancel preserves selection")
+    open()
+    actions[groupSlot]={"flyout",99}
+    press("PAD1",true)
+    equal(wheel.owner,nil,"action replaced during selection")
+    local _,used = click(B,true)
+    equal(used,false,"unknown group never dispatched to Blizzard")
+    equal(wheel.owner,nil,"uncached wheel ignored")
+    actions[groupSlot]={"flyout",10}
+    print("PASS: diagonal release, rotation, cancellation, stale group guard and D-pad confirmation")
+
+    open()
+    trigger(LT,false,"none")
+    equal(wheel.owner,10,"wheel survives trigger release")
+    equal(binding(B),"AstraPadWheelKey2","cancel overrides soft clear")
+    stick.x=1
+    state(header,"xivtick","idle")
+    equal(wheel.selected,3,"analog selection without axis button")
+    stick.x=0
+    press("PAD1",true,697)
+    equal(nav.pick(),"party1","selection preserved after summon")
+    equal(binding(up),nil,"release restores input after bar hides")
+    trigger(LT,true,"L")
+    open()
+    header:SetAttribute("ap-ticks",199)
+    state(header,"xivtick","idle")
+    equal(wheel.owner,nil,"idle timeout")
+    slots(1,"L")
+    print("PASS: wheel persists through trigger release, supports explicit confirmation and restores controls on timeout")
+end
 action(B, "spell", 20, "party1")
 action(B, "spell", 10, nil)
 action(B, "spell", 20, "party1")
@@ -383,6 +581,47 @@ trigger(LT, true, "L")
 action(B, "spell", 10, nil)
 trigger(LT, false, "none")
 print("PASS: hold, double tap, tap timeout, expanded hold in both orders")
+
+do
+    setCombat(false)
+    wheel.prepare()
+    equal(axisMode,"1","removing the last group preserves pre-existing stick settings")
+    axisMode="0"
+    equal(header:GetAttribute("ap-ready-10"),nil,"removed spell group")
+    local slot = bar.slotFor(2,"L",7)
+    local previous,once,api = actions[slot],header:GetAttribute("xiv-wxonce"),C_CVar
+    C_CVar = nil
+    actions[slot] = {"flyout",10}
+    wheel.prepare()
+    assert(not wheel.axes)
+    header:SetAttribute("xiv-wxonce",1)
+    setCombat(true)
+    trigger(LT,true,"L")
+    trigger(LT,false,"none")
+    trigger(LT,true,"WXL")
+    click(B,true)
+    equal(binding("PADRSTICKUP"),nil,"unavailable axis keys stay untouched")
+    equal(wheel.mode,"WXL","snapshot before one-shot return")
+    equal(bar.state().mode,"L","one-shot returns to held bar")
+    click("PADDLEFT",true)
+    equal(wheel.selected,3,"reverse cycle starts with last learned spell")
+    local confirm = _G[binding("PAD1")]
+    click("PAD1",true)
+    equal(confirm:GetAttribute("spell"),697,"confirm without stick buttons")
+    slots(1,"L")
+    trigger(LT,false,"none")
+    setCombat(false)
+    header:SetAttribute("xiv-wxonce",once)
+    C_CVar = api
+    axisMode = "1"
+    wheel.prepare()
+    actions[slot] = previous
+    wheel.prepare()
+    equal(axisMode,"1","keep a pre-existing gamepad setting")
+    axisMode = "0"
+    setCombat(true)
+    print("PASS: double-tap wheel without axis support, one-shot return and temporary setting ownership")
+end
 
 do
     local class, forms = "DRUID", {5487, 783, 768}

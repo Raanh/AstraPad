@@ -12,7 +12,7 @@ AstraPad adds a cross hotbar and party frames to WoW Forever. Highlight a teamma
 
 *WoW Forever style with Xross and Face only. Double-tap LT or RT to use the four slots above that side.*
 
-**[0.5.2 UI fixes and changes](CHANGELOG.md)** · Cleaner button borders, a smaller set picker and controller icons for Bags and Quest map.
+**[0.5.3 Beta](CHANGELOG.md)** · Open Summon Demon from the crossbar, point the right stick at a spell and release it to cast. Seven new class shortcut icons follow your crossbar style.
 
 ## Get started
 
@@ -104,8 +104,8 @@ Every push to `main` runs the [build and tests](https://github.com/Raanh/AstraPa
 
 | Tag format | Example | CurseForge channel |
 |---|---|---|
-| `vX.Y.Z-beta` | `v0.5.2-beta` | Beta |
-| `vX.Y.Z` | `v0.5.3` | Release |
+| `vX.Y.Z-beta` | `v0.5.3-beta` | Beta |
+| `vX.Y.Z` | `v1.0.0` | Release |
 
 1. Update the numeric version in `AstraPad.toc`, `Core.lua` and the player guide. Put the new notes under `# AstraPad X.Y.Z` at the top of `CHANGELOG.md`. Check the tested WoW Forever version in `tools/curseforge.py`.
 2. Push to `main`, check the Actions run and test in game. Preview the upload metadata locally with `python3 tools/curseforge.py v0.5.2-beta` after building, substituting the intended tag.
@@ -121,9 +121,9 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 ## In-game test plan
 
 <details>
-<summary>Show the 18 in-game checks for contributors</summary>
+<summary>Show the 19 in-game checks for contributors</summary>
 
-1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 0.5.2 and verify existing trigger routes, scale and positions.
+1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 0.5.3 and verify existing trigger routes, scale and positions.
 2. **Appearance.** Try AstraPad and Starlight with Single line and Xross. Check controller hints, empty and occupied actions, proc glow, cooldown sweep, stack counts and editor prompts. Test a known cooldown. Look for clipped text, blank or solid-color textures and displaced icons. Check the same screens with EllesmereUI enabled.
 3. **Targeting.** Solo, ensure up and down do nothing outside menus. Use `/apad test` to check party selection, names, class and role art, then end the preview. In a real party, keep an enemy targeted through two helpful spells on the same ally, with an attack between them. Confirm B cancels. Check aura edges, casts and debuffs.
 4. **Forms off.** Check that automatic switching starts on. Turn it off in `/apad forms` and record the manual set. Try a learned stance, stealth or a druid form. Use `/apad status` to identify the page. Verify the manual set stays visible. Re-enable the switch for the next test.
@@ -135,7 +135,7 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 
 9. **Controller labels.** Use Hotbar → Controller labels to cycle through all four manual layouts. Check the prompts in Starlight and the flat theme, edit a slot without moving it, hold both shoulders, and test the layout mover. Verify the same physical buttons still reach the same actions. Reconnect a pad with Auto selected, then with a manual override.
 
-10. **Star Compass.** Open `/apad` and cycle the five icons with the shoulders. Check each sector highlights and the trigger lettering matches your controller. Go up from the first Hotbar setting to the ninth and back down. Test the scroll arrows and mouse wheel. Open Layout, move a frame and check the veil disappears. Cancel the move, then cancel a pending layout reset. Verify the compass closes on combat entry. Change **Layout → Menu size** and check 50%, 65% and 100%. Confirm the smaller menu leaves the area outside it undimmed, then reopen it and check the size was retained.
+10. **Star Compass.** Open `/apad` and cycle the five icons with the shoulders. Check each sector highlights and the trigger lettering matches your controller. Go up from the first Hotbar setting to the last and back down. Test the scroll arrows and mouse wheel. Open Layout, move a frame and check the veil disappears. Cancel the move, then cancel a pending layout reset. Verify the compass closes on combat entry. Change **Layout → Menu size** and check 50%, 65% and 100%. Confirm the smaller menu leaves the area outside it undimmed, then reopen it and check the size was retained.
 
 11. **Range feedback.** With an enemy targeted, select a real teammate and walk in and out of range of a direct heal. Check the red tint, then switch teammates and press B. Try a helpful item, an attack and a macro. Confirm the enemy stays targeted. Recheck the selected teammate after a party member leaves or a slot is reassigned in combat.
 
@@ -152,6 +152,12 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 17. **Gamepad guide.** Check the upper-left guide against the native legend. Try LB, RB, both shoulders, both triggers in each order, double taps, a soft selection, controller label changes, the spellbook and menus. Check Layout → Gamepad guide in AstraPad, WoW and Off modes. Reload each setting and confirm WoW retains its original preference.
 
 18. **Button frames.** Select Follow EUI and check filled and empty slots in all four EllesmereUI looks. Check the right and bottom edges on both rows and the editor preview. Hold a trigger and check a highlighted spell for a single outline. Switch to Starlight and back to verify masks and controller hints.
+
+19. **Spell wheel.** Place Summon Demon as a group and an individual summon in separate slots. Open the group and check that the wheel stays over its slot after releasing the trigger. Point the right stick at a learned demon and release to cast. Check the highlighted name, gaps for unlearned demons, diagonal movement, D-pad cycling, Cross / A confirmation and Circle / B cancellation. Repeat on a double-tap bar and near the screen edge. Verify that L1 + L2 still opens WoW’s class wheel and a regular spell still works. Check `/apad wheel` for the last input and `/apad errors` for new warnings after testing in combat.
+
+20. **Native class wheels.** With a warlock or hunter pet active, test L1 + L2 for commands and R1 + R2 for abilities. Check both wheels clear the visible double-tap rows. Try Single line, Xross, hidden upper rows and a moved bar. Verify the icons disappear when their shortcuts are unavailable. Check right-stick selection, autocast and cancellation both in and out of combat. Choose **Hotbar → Class wheels → WoW default** to verify restoration, then switch back to AstraPad icons.
+
+21. **Class icons.** Compare all seven shortcuts with the [class table](AstraPad/README.md). Switch between Starlight and Follow EUI. Check each icon keeps its shape and matches the crossbar frame in all four EllesmereUI looks, including a mixed profile. Check small and large buttons for clipped corners or a second border.
 
 To roll back, close the game and restore the backed-up folder and settings. Changes made to WoW action slots persist independently.
 

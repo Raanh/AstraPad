@@ -552,6 +552,18 @@ do
     h:SetAttribute("xiv-layer-on",layer)
     h:SetAttribute("xiv-mode","L")
     guide.update()
+    app.SpellWheel = {owner={}}
+    guide.update()
+    assert(guide.mode=="spellWheel" and guide.cells[3].title.text=="Cast selection")
+    assert(guide.cells[5].title.text=="Cycle spells" and guide.cells[7].title.text=="Cancel")
+    assert(not guide.cells[8].keys:IsShown())
+    app.SpellWheel.owner = nil
+    guide.update()
+    app.SpellWheel = {owner={},axes=true}
+    guide.update()
+    assert(guide.cells[3].keys.text=="Release stick" and guide.cells[8].title.text=="Confirm")
+    app.SpellWheel = nil
+    guide.update()
     assert(guide.mode=="trigger" and guide.cells[8].title.text=="Edit slots")
     app.store("xhbLock",true)
     guide.refresh()
@@ -879,7 +891,12 @@ do
     hit(ui.up)
     cursor(1,1)
     ui.menu.scripts.OnMouseWheel(ui.menu,1)
-    cursor(1,9)
+    cursor(1,10)
+    assert(opt.row().key=="xhbClassWheels" and app.setting("xhbClassWheels"))
+    hit(ui.foot.accept)
+    assert(not app.setting("xhbClassWheels"))
+    hit(ui.foot.accept)
+    assert(app.setting("xhbClassWheels"))
     print("PASS: click and wheel navigation, hidden Hotbar settings, footer select and adjustments")
     local w,h=UIParent:GetWidth(),UIParent:GetHeight()
     local f=ui.menu
@@ -894,7 +911,7 @@ do
         UIParent:SetSize(unpack(size))
         fire("DISPLAY_SIZE_CHANGED")
         fit(65)
-        cursor(1,9)
+        cursor(1,10)
     end
     UIParent:SetSize(w,h)
     fire("UI_SCALE_CHANGED")

@@ -16,7 +16,7 @@ SOURCE_FILES = (
     "tools/render.sh", "tools/test.py", "artwork/AstraPad.svg",
     "artwork/Canvas.swift", "artwork/Brand.swift", "artwork/Controls.swift",
     "artwork/Frames.swift", "artwork/Party.swift", "artwork/Compass.swift",
-    "artwork/CompassDetails.swift", "artwork/CompassIcons.swift",
+    "artwork/CompassDetails.swift", "artwork/CompassIcons.swift", "artwork/ClassGlyphs.swift",
 )
 
 

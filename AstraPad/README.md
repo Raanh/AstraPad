@@ -1,4 +1,4 @@
-# AstraPad 0.5.2
+# AstraPad 0.5.3
 
 A standalone controller hotbar for WoW Forever. Keep an enemy targeted, select an ally with the D-pad and cast repeated direct heals on that ally. The main hotbar has eight sets, two configurable double taps and two ordered trigger combinations.
 
@@ -140,6 +140,26 @@ Each side has eight slots on the four face buttons and the four D-pad directions
 | Trigger + Back (View) | Toggle edit mode out of combat. |
 | Trigger + right stick click | Extra action button when available. |
 
+**Spell wheel.** Assign the whole Summon Demon group from the spellbook to a crossbar slot. Press the trigger and slot button to open the wheel over that slot. Point the right stick at a demon, then let it return to center to cast. If the wheel stays open, press **Cross / A** to confirm the highlighted spell. You can also use **D-pad left or right** to cycle through learned spells. **Circle / B** cancels. An individual summon still casts directly. WoW handles the native class wheels.
+
+Only an open AstraPad spell wheel requests temporary stick buttons. If you open it during combat and these buttons are unavailable, aim or cycle with the D-pad and use **Cross / A** to confirm. If combat begins while the wheel is open, AstraPad releases the temporary setting once combat ends.
+
+**Class wheels.** Choose **Hotbar → Class wheels → AstraPad icons** to show the shortcuts available to your character. Their frames match your crossbar, including the action bar style in a mixed EllesmereUI profile or AstraPad’s Starlight style.
+
+| Class | L1 + L2 (LB + LT) | R1 + R2 (RB + RT) |
+| --- | --- | --- |
+| Warlock | Demonic claw · pet commands | Fel flame · pet abilities |
+| Hunter | Beast paw · pet commands | Arrow · pet abilities |
+| Druid | Leaf-framed paw · forms | — |
+| Paladin | Radiant star · auras | — |
+| Warrior | — | Crossed swords · stances |
+
+WoW handles the wheel, right-stick selection, pet commands and autocast. A single known pet ability can activate directly.
+
+Let the right stick center before aiming. If a native wheel ignores it, close the wheel and run `/apad wheel` to see the last stick movement and whether WoW showed a highlight.
+
+The wheel opens above the visible bars on its side. Hiding the double-tap row gives it space closer to the main bar. Layout changes wait until combat ends. To restore the original positions and hide these icons, select **WoW default**.
+
 **Shoulder shortcuts.** Release LT and RT first. LB and RB are L1 and R1 on PlayStation. While both are held, the shortcut panel replaces the set picker. X uses WoW's quest log binding. The other face buttons and D-pad use WoW's shortcut buttons when available, including chat on ↓ and the game's own page changes on ← and →. The ↑ tracker button needs a visible, gamepad-compatible tracker. If the client provides no named shortcut buttons, B and ↑ use the standard bag and quest log commands.
 
 **Check `/apad status` before editing.** Sets 1–3 and both extra bars normally use native gamepad slots. Sets 4–8 use keyboard slots. Without native slots, every set uses keyboard slots. Moving an ability also changes its underlying WoW slot. Try existing spells first. Switching sets alone does not move abilities. Starting on set 1 gives 48 distinct slots across the six trigger combinations. When the main set is 2, the double taps show that same set.
@@ -154,6 +174,7 @@ Both `/apad` and `/astrapad` work. Settings are per character.
 | --- | --- |
 | `/apad status` | Check version, bonus page, manual and active sets, storage and selected unit. |
 | `/apad forms` | Configure per-character form, stance and stealth sets. |
+| `/apad wheel` | Check the last native wheel and stick input. List assigned spell groups outside combat. |
 | `/apad errors` | Report the first and most recent blocked AstraPad action and the count. The last report survives a reload and is labeled by session and version. |
 | `/apad minimap` | Hide or restore the minimap button. |
 | `/apad guide` | Toggle AstraPad's upper-left guide. |

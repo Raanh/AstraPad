@@ -53,6 +53,8 @@ options.pages = {
         toggle("xhbCooldownText", "Cooldown text"),
         toggle("xhbHelp", "Spell and item names", "Show names above held bars. Icons, stack counts and cooldowns work with names off."),
         toggle("xhbShowTop", "Always show double-tap bar", "Double-taps still work when the upper bar is hidden."),
+        choices("xhbClassWheels", "Class wheels", {{true,"AstraPad icons"},{false,"WoW default"}}, "hotbar",
+            "AstraPad shows class shortcuts and places WoW’s wheels above the visible bars. WoW handles selection and casting."),
     },
     { title="Triggers",
         route("xhbWXL", "Double-tap {PADLTRIGGER}"),

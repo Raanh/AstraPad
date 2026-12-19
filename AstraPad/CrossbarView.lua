@@ -1437,10 +1437,14 @@ local function lit(mode)
     return nil
 end
 
-function view.flash(index)
-    local key = lit(crossbar.state().mode)
+function view.slotForPress(index, mode)
+    local key = lit(mode or crossbar.state().mode)
     local group = key and view.groups[key]
-    local slot = group and group.slots[index]
+    return group and group.slots[index]
+end
+
+function view.flash(index)
+    local slot = view.slotForPress(index)
     if not slot or not slot:IsVisible() then
         return
     end
@@ -1940,6 +1944,7 @@ end
 
 function view.refresh()
     if not crossbar.enabled then
+        if xiv.ClassWheels then xiv.ClassWheels.refresh() end
         if view.root then
             view.root:Hide()
             view.tops.L:Hide()
@@ -2007,6 +2012,7 @@ function view.refresh()
     for key, group in pairs(view.groups) do
         setHelp(group, g, help and active == key, guide and active == key)
     end
+    if xiv.ClassWheels then xiv.ClassWheels.refresh() end
     startTicker()
 end
 

@@ -22,7 +22,12 @@ local function stop()
     zoom:Hide()
 end
 
+local function wheelOpen()
+    return (app.SpellWheel and app.SpellWheel.owner) or (app.ClassWheels and app.ClassWheels.current())
+end
+
 local function available()
+    if wheelOpen() then return false end
     if not app.gamepad() or app.CrossbarEdit.active or (app.Options and app.Options.open) then return false end
     if UIParent and not UIParent:IsVisible() then return false end
     -- Window binding updates can be deferred in combat. Yield immediately
@@ -38,6 +43,7 @@ end
 
 zoom:SetScript("OnGamepadStick", function(_, stick, x, y)
     if stick ~= "Camera" or not amount then return true end
+    if wheelOpen() then stop(); return true end
     if not vertical(x, y) then
         release()
         return true

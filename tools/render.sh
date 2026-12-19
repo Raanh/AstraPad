@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 cache="${TMPDIR:-/tmp}/astrapad-swift-cache"
 swift -module-cache-path "$cache" artwork/Brand.swift
-for part in Controls Frames Party Compass CompassDetails CompassIcons
+for part in Controls Frames Party Compass CompassDetails CompassIcons ClassGlyphs
 do
     cat artwork/Canvas.swift "artwork/$part.swift" | swift -module-cache-path "$cache" -
 done

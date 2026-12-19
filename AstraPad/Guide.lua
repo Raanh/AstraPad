@@ -161,7 +161,16 @@ local function shortcut(key, label)
 end
 
 local function paint(mode, k, selected, confirm, fight)
-    if mode == "friendly" then
+    if mode == "spellWheel" then
+        row(1,"Right stick","Point at a spell")
+        if app.SpellWheel.axes then
+            row(2,"Release stick","Cast selection")
+        else
+            row(2,k.a,"Cast selection")
+        end
+        row(3,k.lr,"Cycle spells")
+        row(4,k.b,"Cancel",app.SpellWheel.axes and k.a or nil,"Confirm")
+    elseif mode == "friendly" then
         row(1,k.lb.."+"..k.ud,"Target party member")
         if selected then
             row(2,k.lb.."+"..k.right,"Confirm soft target")
@@ -238,6 +247,7 @@ local function context()
     if not bar.enabled or not h or app.Options.open or app.CrossbarEdit.active
         or showing(GameMenuFrame) or showing(GamepadRadial) or showing(GamepadHudMode)
         or showing(SettingsPanel) then return end
+    if app.SpellWheel and app.SpellWheel.owner then return "spellWheel" end
     if not InCombatLockdown() then
         if app.Binds.observedBook and app.CrossbarEdit.bookReady() then return "book" end
         if h:GetAttribute("xiv-window")==1 or app.Binds.observedFocus then return end
@@ -283,11 +293,13 @@ function guide.update()
     end
     local selected = nav.header and nav.header:GetAttribute("xiv-pick") ~= nil
     local style, confirm, fight = pad.style(), app.setting("navConfirm"), InCombatLockdown()
-    if not guide.dirty and mode == guide.mode and selected == guide.selected and style == guide.style
+    local axes = mode == "spellWheel" and app.SpellWheel.axes or false
+    if not guide.dirty and mode == guide.mode and selected == guide.selected and style == guide.style and axes == guide.axes
         and confirm == guide.confirm and fight == guide.fight then return end
     if not guide.frame then build() end
     if style ~= guide.style then guide.keys = glyphs(style) end
     guide.mode, guide.selected, guide.style, guide.confirm, guide.fight = mode, selected, style, confirm, fight
+    guide.axes = axes
     guide.dirty = nil
     paint(mode, guide.keys, selected, confirm, fight)
     position(guide.frame)

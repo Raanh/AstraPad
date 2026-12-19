@@ -4,7 +4,7 @@
 ## AddonCompartmentFunc: AstraPad_OnAddonCompartmentClick
 ## Notes: Controller hotbar, eight sets and persistent party targeting. Type /apad for layout, appearance and trigger settings.
 ## Author: Raanham, based on XIV Forever by waldnercharles
-## Version: 0.5.2
+## Version: 0.5.3
 ## X-License: MIT
 ## Category: Action Bars
 ## OptionalDeps: EllesmereUI, EllesmereUIBlizzardSkin
@@ -36,6 +36,8 @@ Compass.lua
 OptionsView.lua
 Integration.lua
 Radial.lua
+ClassWheels.lua
+SpellWheel.lua
 Minimap.lua
 Guide.lua
 Commands.lua

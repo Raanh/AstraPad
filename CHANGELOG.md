@@ -1,4 +1,12 @@
-# AstraPad 0.5.2
+# AstraPad 0.5.3
+
+- Put a spell group such as **Summon Demon** on the crossbar to open the Star Compass spell wheel over that slot. It matches your crossbar and shrinks near screen edges. Individual spells still cast directly.
+- Point the right stick at a spell and release to cast. If the wheel stays open in combat, press **Cross / A** to confirm. You can also cycle through spells with the D-pad. **Circle / B** cancels.
+- Added seven shortcut icons for Warlocks, Hunters, Druids, Paladins and Warriors. Their frames follow the active EllesmereUI action bar look or AstraPad’s Starlight style.
+- Moved WoW’s native wheels above the visible crossbar rows. Choose **Hotbar → Class wheels → WoW default** to restore the stock layout.
+- Fixed right-stick selection on the native pet wheels. They take priority over shoulder zoom and the Summon Demon wheel. Use `/apad wheel` to check the last stick movement and highlight.
+
+## AstraPad 0.5.2
 
 ## UI fixes and changes
 

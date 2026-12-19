@@ -203,6 +203,7 @@ local function sameKeys(a, b)
 end
 
 function binds.observe()
+    if xiv.ClassWheels and xiv.Crossbar.enabled then xiv.ClassWheels.observe() end
     if InCombatLockdown() or binds.inFight then return end
     if xiv.Crossbar and xiv.Crossbar.enabled then xiv.Crossbar.hideNative(true) end
     if not sameKeys(binds.gameKeys(), binds.observedKeys)

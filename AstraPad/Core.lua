@@ -2,7 +2,7 @@ local addonName, xiv = ...
 AstraPad = xiv
 
 xiv.NAME = addonName
-xiv.VERSION = "0.5.2"
+xiv.VERSION = "0.5.3"
 xiv.ICON = "Interface\\AddOns\\" .. addonName .. "\\Icon"
 xiv.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
 xiv.ICON_CROP = 4 / 64
@@ -48,6 +48,7 @@ xiv.DEFAULTS = {
     xhbForm3 = 7,
     xhbForm4 = 8,
     xhbShowTop = true,
+    xhbClassWheels = true,
     xhbDoubleLayout = "line",
     xhbXrossScale = 85,
     xhbXrossSpread = 105,
