@@ -2,7 +2,7 @@ local addonName, xiv = ...
 AstraPad = xiv
 
 xiv.NAME = addonName
-xiv.VERSION = "1.0.0"
+xiv.VERSION = "1.0.1"
 xiv.ICON = "Interface\\AddOns\\" .. addonName .. "\\Icon"
 xiv.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
 xiv.ICON_CROP = 4 / 64

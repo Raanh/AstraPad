@@ -857,6 +857,139 @@ do
     print("PASS: both legacy cooldown formats and range metadata after spell, item, macro and empty transitions")
 end
 
+-- Next-swing spells can report their localized name as current while the
+-- normal action state stays false. Rank IDs and spell macros share a queue.
+do
+    local oldClass, oldUnit, oldSecret = UnitClassBase, UnitClass, issecretvalue
+    local oldAPI, oldInfo, oldAfter = C_ActionBar, GetActionInfo, C_Timer.After
+    local oldName, oldCurrent, oldProc = C_Spell.GetSpellName, C_Spell.IsCurrentSpell, C_SpellActivationOverlay.IsSpellOverlayed
+    local oldLook, oldStyle, oldMode = look, app.setting("style"), attributes["xiv-mode"]
+    local oldTop, oldForms = app.setting("xhbShowTop"), app.setting("xhbForms")
+    local class, queued, secret, reads = "WARRIOR", nil, {}, 0
+    local names = {
+        [78]="Frappe héroïque", [284]="Frappe héroïque", [845]="Enchaînement", [7369]="Enchaînement",
+        [6807]="Mutiler", [6808]="Mutiler", [2973]="Attaque du raptor", [14260]="Attaque du raptor",
+        [6603]="Attaque",
+    }
+    local function fire(event)
+        for _, fn in ipairs(assert(app.handlers[event], event)) do fn(event) end
+    end
+    local function glowing(slot)
+        local shown = slot.swingGlow and slot.swingGlow:IsShown()
+        assert((slot.swingMark and slot.swingMark:IsShown()) == shown, "Swing marker and glow diverged")
+        return shown
+    end
+    attributes["xiv-mode"], look = "none", "ellesmere"
+    app.store("xhbShowTop",false)
+    app.store("xhbForms",false)
+    view.refresh()
+    local strike, macro, cleave, attack = unpack(view.groups.mainL.slots)
+    local actions = {
+        [strike.action]={"spell",284}, [macro.action]={"macro",78,"spell"},
+        [cleave.action]={"spell",7369}, [attack.action]={"spell",6603},
+        [bar.routeSlot("lr",1)]={"spell",78}, [bar.routeSlot("wxl",5)]={"spell",284},
+    }
+    function UnitClassBase() return class end
+    function UnitClass() return class, class end
+    function issecretvalue(value) return value == secret end
+    function C_Spell.GetSpellName(id) return names[id] end
+    function C_Spell.IsCurrentSpell(name)
+        if queued == secret then return secret end
+        return name == names[6603] or (queued ~= nil and name == queued)
+    end
+    function C_SpellActivationOverlay.IsSpellOverlayed(id) return id == 284 end
+    C_ActionBar = {
+        HasAction=function(a) return actions[a] ~= nil end,
+        IsCurrentAction=function(a) return a == attack.action end,
+        IsAutoRepeatAction=function(a) return a == attack.action end,
+    }
+    function GetActionInfo(a) reads = reads + 1 return unpack(actions[a]) end
+    fire("PLAYER_ENTERING_WORLD")
+    for _, skin in ipairs({"modern","xiv"}) do
+        app.store("style",skin)
+        view.refresh()
+        assert(not glowing(strike) and not glowing(attack), "Proc or autoattack faked a queued swing")
+        queued = names[78]
+        fire("ACTIONBAR_UPDATE_STATE")
+        assert(glowing(strike) and glowing(macro) and not glowing(cleave), "Missing ranked or macro queue glow in "..skin)
+        if skin=="modern" then assert(strike.edgeState=="proc") else assert(strike.ants:IsShown()) end
+        fire("PLAYER_SWING")
+        assert(glowing(strike), "An unrelated swing cleared the pending main-hand attack")
+        queued = nil
+        fire("ACTIONBAR_UPDATE_STATE")
+        assert(not glowing(strike) and not glowing(macro), "Cancelling before the swing left an active marker")
+        queued = names[78]
+        fire("ACTIONBAR_UPDATE_STATE")
+        assert(glowing(strike))
+        queued = names[845]
+        fire("ACTIONBAR_UPDATE_STATE")
+        assert(not glowing(strike) and not glowing(macro) and glowing(cleave), "Replacing the queue left stale glows")
+
+        local callback
+        C_Timer.After = function(delay, fn)
+            assert(delay==0 and not callback, "Duplicate swing refresh")
+            callback = fn
+        end
+        queued, reads = nil, 0
+        fire("PLAYER_SWING")
+        fire("PLAYER_SWING")
+        assert(callback, "Swing did not schedule a refresh")
+        callback()
+        assert(reads==0 and not glowing(cleave), "Swing must clear the queue without rereading action slots")
+        callback, queued = nil, names[78]
+        fire("PLAYER_SWING")
+        fire("ACTIONBAR_UPDATE_STATE")
+        assert(callback, "Requeue did not schedule a refresh")
+        callback()
+        assert(glowing(strike) and glowing(macro), "A quick requeue was lost in the swing refresh")
+
+        -- Releasing the trigger synchronously refreshes slots before the
+        -- game's new queue is readable. Keep just the deferred queue check.
+        callback, queued, attributes["xiv-mode"] = nil, nil, "L"
+        view.refresh()
+        fire("ACTIONBAR_UPDATE_STATE")
+        attributes["xiv-mode"] = "none"
+        view.refresh()
+        assert(callback and not glowing(strike))
+        queued, reads = names[78], 0
+        callback()
+        assert(glowing(strike) and glowing(macro) and reads==0, "Trigger release dropped the settled queue check")
+        C_Timer.After = oldAfter
+
+        attributes["xiv-mode"] = "LR"
+        view.refresh()
+        local combo = view.groups.both.slots[1]
+        assert(glowing(combo) and not strike.swingGlow:IsVisible())
+        attributes["xiv-mode"] = "WXL"
+        view.refresh()
+        assert(glowing(view.groups.topL.slots[5]) and not combo.swingGlow:IsVisible())
+        attributes["xiv-mode"], queued = "none", secret
+        view.refresh()
+        assert(not glowing(strike) and not glowing(macro), "Secret current state was treated as queued")
+        queued = nil
+    end
+    for _, case in ipairs({{"DRUID",6807,6808},{"HUNTER",2973,14260},{"MAGE",78,284}}) do
+        class, queued = case[1], names[case[2]]
+        actions[strike.action], actions[macro.action] = {"spell",case[3]}, {"macro",case[2],"spell"}
+        fire("PLAYER_ENTERING_WORLD")
+        if class=="MAGE" then assert(not glowing(strike) and not glowing(macro))
+        else assert(glowing(strike) and glowing(macro), "Missing queued swing for "..class) end
+        actions[strike.action], actions[macro.action] = {"item",case[3]}, nil
+        view.queue("ACTIONBAR_SLOT_CHANGED")
+        assert(not glowing(strike) and not glowing(macro), "Replacing or clearing a spell retained its glow")
+    end
+    UnitClassBase, UnitClass, issecretvalue = oldClass, oldUnit, oldSecret
+    C_ActionBar, GetActionInfo = oldAPI, oldInfo
+    C_Spell.GetSpellName, C_Spell.IsCurrentSpell, C_SpellActivationOverlay.IsSpellOverlayed = oldName, oldCurrent, oldProc
+    look, attributes["xiv-mode"] = oldLook, oldMode
+    app.store("style",oldStyle)
+    app.store("xhbShowTop",oldTop)
+    fire("PLAYER_ENTERING_WORLD")
+    app.store("xhbForms",oldForms)
+    view.refresh()
+    print("PASS: localized next-swing queues, ranks, macros, skins, trigger swaps, swing consumption and rapid requeue")
+end
+
 -- Exercise an unprotected visual with sparse sectors and a scaled slot.
 do
     function Frame:EnableMouse(enabled) self.mouse=enabled end

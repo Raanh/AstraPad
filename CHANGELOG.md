@@ -1,4 +1,9 @@
-# AstraPad 1.0.0
+# AstraPad 1.0.1
+
+- **Queued attacks now glow gold.** When you queue Heroic Strike, Cleave, Maul or Raptor Strike, a short gold line also appears at the top of the icon. Both marks stay visible until the attack fires or you cancel it.
+- The indicator follows the spell across hotbar sets and trigger combinations. If you replace Heroic Strike with Cleave, the glow moves to Cleave.
+
+## AstraPad 1.0.0
 
 AstraPad’s first stable release brings a controller cross hotbar and persistent party targeting to WoW Forever. Use the D-pad to select an ally, cast several heals on them and keep the boss targeted.
 

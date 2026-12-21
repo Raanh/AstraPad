@@ -12,13 +12,13 @@ AstraPad adds a cross hotbar and party frames to WoW Forever. Highlight a teamma
 
 *WoW Forever style with Xross and Face only. Double-tap LT or RT to use the four slots above that side.*
 
-**[AstraPad 1.0.0](CHANGELOG.md) · First stable release for WoW Forever**
+**[AstraPad 1.0.1](CHANGELOG.md) · Queued attacks now glow gold**
 
-[Download the addon ZIP](https://github.com/Raanh/AstraPad/releases/download/v1.0.0/AstraPad-1.0.0.zip) · [Get it on CurseForge](https://www.curseforge.com/wow/addons/astrapad)
+[Download the addon ZIP](https://github.com/Raanh/AstraPad/releases/download/v1.0.1/AstraPad-1.0.1.zip) · [Get it on CurseForge](https://www.curseforge.com/wow/addons/astrapad)
 
 ## Get started
 
-1. Install AstraPad through CurseForge or extract the **AstraPad** folder from the [release ZIP](https://github.com/Raanh/AstraPad/releases/download/v1.0.0/AstraPad-1.0.0.zip) into `_forever_/Interface/AddOns/`. Check that the file `AddOns/AstraPad/AstraPad.toc` exists.
+1. Install AstraPad through CurseForge or extract the **AstraPad** folder from the [release ZIP](https://github.com/Raanh/AstraPad/releases/download/v1.0.1/AstraPad-1.0.1.zip) into `_forever_/Interface/AddOns/`. Check that the file `AddOns/AstraPad/AstraPad.toc` exists.
 2. Enable WoW's **Gamepad** interface and AstraPad. Disable XIV Forever and other addons that take over the same controller inputs. EllesmereUI is optional.
 3. Use `/apad` to open settings. While solo, type `/apad test` to practice selecting party rows. Repeat the command to close the preview. Real healing and hard targeting need a party.
 
@@ -109,7 +109,7 @@ Every push to `main` runs the [build and tests](https://github.com/Raanh/AstraPa
 | Tag format | Example | CurseForge channel |
 |---|---|---|
 | `vX.Y.Z-beta` | `v0.5.3-beta` | Beta |
-| `vX.Y.Z` | `v1.0.0` | Release |
+| `vX.Y.Z` | `v1.0.1` | Release |
 
 1. Update the numeric version in `AstraPad.toc`, `Core.lua` and the player guide. Put the new notes under `# AstraPad X.Y.Z` at the top of `CHANGELOG.md`. Check the tested WoW Forever version in `tools/curseforge.py`.
 2. Push to `main`, check the Actions run and test in game. Preview the upload metadata locally with `python3 tools/curseforge.py v0.5.2-beta` after building, substituting the intended tag.
@@ -125,9 +125,9 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 ## In-game test plan
 
 <details>
-<summary>Show the 21 in-game checks for contributors</summary>
+<summary>Show the 22 in-game checks for contributors</summary>
 
-1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 1.0.0 and verify existing trigger routes, scale and positions.
+1. **Upgrade and isolation.** Close the client and back up the existing addon folder and per-character settings. Start with a clean installation of the test ZIP. Use a character with the WoW gamepad interface active. Test with AstraPad alone first. Check `/apad status` for 1.0.1 and verify existing trigger routes, scale and positions.
 2. **Appearance.** Try AstraPad and Starlight with Single line and Xross. Check controller hints, empty and occupied actions, proc glow, cooldown sweep, stack counts and editor prompts. Test a known cooldown. Look for clipped text, blank or solid-color textures and displaced icons. Check the same screens with EllesmereUI enabled.
 3. **Targeting.** Solo, ensure up and down do nothing outside menus. Use `/apad test` to check party selection, names, class and role art, then end the preview. In a real party, keep an enemy targeted through two helpful spells on the same ally, with an attack between them. Confirm B cancels. Check aura edges, casts and debuffs.
 4. **Forms off.** Check that automatic switching starts on. Turn it off in `/apad forms` and record the manual set. Try a learned stance, stealth or a druid form. Use `/apad status` to identify the page. Verify the manual set stays visible. Re-enable the switch for the next test.
@@ -164,6 +164,8 @@ The checked-in TGA files are ready to use. To redraw them on macOS, run `sh tool
 20. **Native class wheels.** With a warlock or hunter pet active, test L1 + L2 for commands and R1 + R2 for abilities. Check both wheels clear the visible double-tap rows. Try Single line, Xross, hidden upper rows and a moved bar. Verify the icons disappear when their shortcuts are unavailable. Check right-stick selection, autocast and cancellation both in and out of combat. Choose **Hotbar → Class wheels → WoW default** to verify restoration, then switch back to AstraPad icons.
 
 21. **Class icons.** Compare all seven shortcuts with the [class table](AstraPad/README.md). Switch between Starlight and Follow EUI. Check each icon keeps its shape and matches the crossbar frame in all four EllesmereUI looks, including a mixed profile. Check small and large buttons for clipped corners or a second border.
+
+22. **Queued attacks.** Queue Heroic Strike, Cleave, Maul or Raptor Strike and release the trigger. Check that the gold glow and short line stay on the icon until the swing fires. Queue again and cancel before the swing. Both marks should clear. On a warrior, replace Heroic Strike with Cleave and check that the marks move to Cleave.
 
 To roll back, close the game and restore the backed-up folder and settings. Changes made to WoW action slots persist independently.
 

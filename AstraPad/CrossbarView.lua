@@ -378,6 +378,58 @@ local function actionSpell(kind, id, subType)
     return nil
 end
 
+-- WoW Forever queues one melee enhancer at a time. IsCurrentAction can
+-- miss it, and auto-repeat and procs are separate states. Match by the
+-- client's localized spell name so every learned rank shares the queue.
+local swingAttacks = {
+    WARRIOR = { 78, 845 }, -- Heroic Strike, Cleave
+    DRUID = { 6807 },      -- Maul
+    HUNTER = { 2973 },     -- Raptor Strike
+}
+local swingIDs, lastSwing
+local swingNames = {}
+
+local function swingName(id)
+    if type(id) ~= "number" then return end
+    if swingNames[id] then return swingNames[id] end
+    local name = xiv.ask(C_Spell.GetSpellName, id)
+    if type(name) == "string" and name ~= "" then
+        swingNames[id] = name
+        return name
+    end
+end
+
+local function queuedSwing()
+    if not (C_Spell and C_Spell.IsCurrentSpell) then return end
+    if swingIDs == nil then
+        local class = xiv.ask(UnitClassBase, "player")
+        if not class and UnitClass then
+            local _, token = UnitClass("player")
+            if not xiv.isSecret(token) then class = token end
+        end
+        if not class then return end
+        swingIDs = swingAttacks[class] or false
+    end
+    if not swingIDs then return end
+    for _, id in ipairs(swingIDs) do
+        local name = swingName(id)
+        if name and xiv.ask(C_Spell.IsCurrentSpell, name) then return name end
+    end
+end
+
+local function updateSwing(slotsChanged)
+    local queued = queuedSwing()
+    if queued == lastSwing and (not queued or not slotsChanged) then return end
+    lastSwing = queued
+    for _, slot in ipairs(view.slots) do
+        local show = queued ~= nil and slot:IsVisible() and swingName(slot.swingSpellID) == queued
+        if slot.swingGlow:IsShown() ~= show then
+            slot.swingGlow:SetShown(show)
+            slot.swingMark:SetShown(show)
+        end
+    end
+end
+
 local function overlayed(spell)
     local api = rawget(_G, "C_SpellActivationOverlay")
     if not spell or not api then
@@ -1000,6 +1052,21 @@ local function makeSlot(board, group, cluster, index)
     slot.current:SetPoint("CENTER", slot, "CENTER", 0, size * 0.01)
     slot.current:SetBlendMode("ADD")
     slot.current:Hide()
+    if board == view then
+        -- The short gold mark stays legible on bright icons and distinguishes
+        -- a queue from a proc, even when both appear on the same button.
+        slot.swingGlow = slot.top:CreateTexture(nil, "OVERLAY", nil, 1)
+        slot.swingGlow:SetAllPoints(slot.icon)
+        slot.swingGlow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+        slot.swingGlow:SetBlendMode("ADD")
+        slot.swingGlow:SetVertexColor(1, 0.65, 0.08)
+        slot.swingGlow:Hide()
+        slot.swingMark = slot.top:CreateTexture(nil, "OVERLAY", nil, 4)
+        slot.swingMark:SetColorTexture(1, 0.8, 0.1, 1)
+        slot.swingMark:SetPoint("TOP", slot.icon, "TOP", 0, -2)
+        slot.swingMark:SetSize(size * 0.45, 3)
+        slot.swingMark:Hide()
+    end
     slot.ants = frameArt(slot, slot.top, "OVERLAY", view.FRAME.frame, 2)
     slot.ants:Hide()
     slot.flash = frameArt(slot, slot.top, "OVERLAY", view.FRAME.flash, 3)
@@ -1598,6 +1665,7 @@ local function refreshSlot(slot, action, numbers, center, sweep, unit)
         slot.recast:Clear()
         slot.count:SetText("")
     end
+    slot.swingSpellID = spell
     local current = filled and isCurrent(action)
     local proc = filled and overlayed(spell)
     if slot.flat then
@@ -1610,7 +1678,7 @@ local function refreshSlot(slot, action, numbers, center, sweep, unit)
     setTint(slot, unit)
 end
 
-local pending
+local pending, swingPending
 function view.refreshSlots()
     -- A synchronous mode or layout change supersedes any queued refresh.
     pending = nil
@@ -1635,13 +1703,15 @@ function view.refreshSlots()
     for slot in pairs(animatedProcs) do
         if not slot:IsVisible() then setProc(slot, false) end
     end
+    updateSwing(true)
 end
 
 local function flush()
     view.queued = false
-    local work = pending
-    pending = nil
+    local work, swing = pending, swingPending
+    pending, swingPending = nil, nil
     if work then work() end
+    if swing and work ~= view.refreshSlots and view.root:IsShown() then updateSwing(false) end
 end
 
 local tintEvents = {
@@ -1650,10 +1720,18 @@ local tintEvents = {
 }
 
 function view.queue(event)
+    if event == "PLAYER_ENTERING_WORLD" then swingIDs = nil end
     if not view.root or not view.root:IsShown() then return end
+    -- Read the settled queue next frame even if a trigger release forces
+    -- an immediate slot refresh. An off-hand swing may leave it intact.
+    if event == "PLAYER_SWING" or event == "ACTIONBAR_UPDATE_STATE" then
+        swingPending = swingIDs and true or nil
+    end
     -- Full slot refresh > cooldowns with tints > tints. Charge, bag and
     -- slot changes still fetch counts and metadata, in either event order.
-    if tintEvents[event] then pending = pending or view.updateTints
+    if event == "PLAYER_SWING" then
+        if not swingPending then return end
+    elseif tintEvents[event] then pending = pending or view.updateTints
     elseif event == "ACTIONBAR_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_COOLDOWN" then
         if pending ~= view.refreshSlots then pending = updateCooldowns end
     else pending = view.refreshSlots end
@@ -2192,7 +2270,7 @@ for _, event in ipairs({
     "ACTION_USABLE_CHANGED", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_USABLE", "SPELL_UPDATE_CHARGES", "PLAYER_TARGET_CHANGED",
     "SPELLS_CHANGED", "BAG_UPDATE_DELAYED", "UPDATE_MACROS", "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW",
     "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", "START_AUTOREPEAT_SPELL", "STOP_AUTOREPEAT_SPELL", "PLAYER_ENTER_COMBAT",
-    "PLAYER_LEAVE_COMBAT", "UPDATE_SHAPESHIFT_FORM", "PLAYER_ENTERING_WORLD",
+    "PLAYER_LEAVE_COMBAT", "UPDATE_SHAPESHIFT_FORM", "PLAYER_ENTERING_WORLD", "PLAYER_SWING",
 }) do
     xiv.on(event, view.queue)
 end

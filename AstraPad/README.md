@@ -1,4 +1,4 @@
-# AstraPad 1.0.0
+# AstraPad 1.0.1
 
 A standalone controller hotbar for WoW Forever. Keep an enemy targeted, select an ally with the D-pad and cast repeated direct heals on that ally. The main hotbar has eight sets, two configurable double taps and two ordered trigger combinations.
 
@@ -127,6 +127,8 @@ For one-button confirmation, open `/apad frames` and enable **Party → A to con
 The solo preview only tests the outline. In combat, if you switch to another friendly target by mouse or other controls, LB cycling can continue from the last ally targeted with AstraPad. Outside combat it follows your current target.
 
 ## Hotbar controls
+
+**Queued attacks** show a gold glow and a short gold line at the top of the icon. Watch for it on Heroic Strike, Cleave, Maul and Raptor Strike. The mark clears when the attack fires or you cancel it. If you switch from Heroic Strike to Cleave, the mark moves to Cleave.
 
 Each side has eight slots on the four face buttons and the four D-pad directions. Use **Hold** controls. The table uses Xbox labels. On PlayStation, LT and RT are L2 and R2, LB and RB are L1 and R1, and A, B, X and Y correspond to Cross, Circle, Square and Triangle.
 
