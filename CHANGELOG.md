@@ -1,4 +1,9 @@
-# AstraPad 1.0.1
+# AstraPad 1.0.2
+
+- Prepared spell groups can open in combat, including Hunter Aspects and other flyouts. Point the right stick or cycle with the D-pad and confirm with Cross / A; Circle / B cancels. No controller configuration changes during combat. Native class and pet wheels keep their own controls.
+- Combat entry/exit, stale slots and missing visible selections close the wheel without casting. Out-of-combat stick-release behavior is unchanged.
+
+## AstraPad 1.0.1
 
 - **Queued attacks now glow gold.** When you queue Heroic Strike, Cleave, Maul or Raptor Strike, a short gold line also appears at the top of the icon. Both marks stay visible until the attack fires or you cancel it.
 - The indicator follows the spell across hotbar sets and trigger combinations. If you replace Heroic Strike with Cleave, the glow moves to Cleave.

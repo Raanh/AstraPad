@@ -5,6 +5,7 @@ app.SpellWheel = wheel
 local art = app.MEDIA.."Textures\\Menu\\"
 local SIZE, RADIUS, ICON = 256, 60, 34
 local currentList, displayState
+local combatDisplays = {}
 
 -- The system setting creates button events from stick motion. Native
 -- flyouts listen for an analog stick and dismiss on button presses.
@@ -23,7 +24,7 @@ local function canEnable()
 end
 
 local function syncAxes()
-    local want = bar.enabled and wheel.owner and not nativeOpen()
+    local want = bar.enabled and wheel.owner and not wheel.combat and not nativeOpen()
     local change
     if not InCombatLockdown() then
         if want and not owned and axisValue() == 0 and canEnable() then
@@ -150,7 +151,7 @@ local function build()
 end
 
 local function stop()
-    wheel.owner, wheel.selected, currentList = nil, nil, nil
+    wheel.owner, wheel.selected, currentList, wheel.combat = nil, nil, nil, nil
     if wheel.frame then
         wheel.frame:Hide()
         if wheel.frame.EnableGamePadStick then wheel.frame:EnableGamePadStick(false) end
@@ -221,17 +222,110 @@ end
 
 wheel.openVisual, wheel.highlight, wheel.stop = display, highlight, stop
 
+-- Combat uses pre-painted protected panels. No insecure callback has to
+-- acknowledge a selection or change a protected attribute during lockdown.
+-- Their fixed anchor avoids moving a protected frame as trigger rows move.
+function wheel.prepareCombat(h, list)
+    if InCombatLockdown() or not view.root then return end
+    local f = combatDisplays[list.id]
+    if not f then
+        f = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
+        f:SetSize(SIZE,SIZE)
+        f:SetPoint("CENTER",UIParent,"CENTER",0,-120)
+        f:SetFrameStrata("FULLSCREEN_DIALOG")
+        f:EnableMouse(false)
+        f:Hide()
+        f.dial = picture(f,art.."SpellWheel","BACKGROUND",SIZE)
+        f.slots, f.choices = {}, {}
+        local capture = CreateFrame("Frame",nil,f)
+        capture:SetAllPoints()
+        capture:EnableMouse(false)
+        f.capture = capture
+        if capture.EnableGamePadStick then
+            capture:SetScript("OnGamepadStick",function(_,stick)
+                return stick ~= "Camera" or not wheel.combat or not not nativeOpen()
+            end)
+            capture:EnableGamePadStick(true)
+        end
+        for i=1,8 do
+            f.slots[i] = newSlot(f,i)
+            local marker = CreateFrame("Frame",nil,f,"SecureHandlerBaseTemplate")
+            marker:SetAllPoints(f)
+            marker:SetFrameLevel(f:GetFrameLevel()+4)
+            marker:EnableMouse(false)
+            marker.focus = picture(marker,art.."SpellFocus","OVERLAY",SIZE)
+            local a = (i-1)*math.pi/4
+            local c,t = math.cos(a)/2,math.sin(a)/2
+            marker.focus:SetTexCoord(.5-c-t,.5+t-c, .5-c+t,.5+t+c, .5+c-t,.5-t-c, .5+c+t,.5-t+c)
+            marker.label = marker:CreateFontString(nil,"OVERLAY")
+            marker.label:SetPoint("TOP",marker,"CENTER",0,-95)
+            marker.label:SetShadowColor(0,0,0,1)
+            marker.label:SetShadowOffset(1,-1)
+            marker:Hide()
+            f.choices[i] = marker
+            f:SetFrameRef("choice-"..i,marker)
+        end
+        f.title = f:CreateFontString(nil,"OVERLAY")
+        f.title:SetPoint("BOTTOM",f,"CENTER",0,95)
+        f.title:SetShadowColor(0,0,0,1)
+        f.title:SetShadowOffset(1,-1)
+        f.hint = f:CreateFontString(nil,"OVERLAY")
+        f.hint:SetPoint("TOP",f,"CENTER",0,-115)
+        f.hint:SetShadowColor(0,0,0,1)
+        f.hint:SetShadowOffset(1,-1)
+        combatDisplays[list.id] = f
+    end
+    local modern = theme.modern()
+    local key = modern and theme.skinKey() or "xiv"
+    local r,g,b = 1,.80,.38
+    if modern then r,g,b = theme.accent() end
+    f.title:SetFont(theme.font(app.FONT_BODY),14,"")
+    f.title:SetTextColor(r,g,b)
+    f.title:SetText(list.title or "Choose a spell")
+    f.hint:SetFont(theme.font(app.FONT_BODY),11,"")
+    f.hint:SetTextColor(r,g,b)
+    f.hint:SetText(app.Pad.prompt("{PAD1}").." Confirm   "..app.Pad.prompt("{PAD2}").." Cancel")
+    for i,slot in ipairs(f.slots) do
+        local entry = list.slots[i]
+        slot:SetShown(entry ~= nil)
+        if entry then
+            styleSlot(slot,key)
+            slot.edge:SetColorTexture(.025,.03,.045,1)
+            slot.icon:SetTexture(entry.icon or app.ICON)
+        end
+        local marker = f.choices[i]
+        marker.focus:SetVertexColor(r,g,b)
+        marker.label:SetFont(theme.font(app.FONT_BODY),14,"")
+        marker.label:SetTextColor(r,g,b)
+        marker.label:SetText(entry and entry.name or "")
+        marker:Hide()
+    end
+    f:Hide()
+    h:SetFrameRef("ap-combat-"..list.id,f)
+    h:SetAttribute("ap-combat-ready-"..list.id,true)
+end
+
+
 -- A separate protected frame acknowledges a complete paint without
 -- re-entering the header's attribute handler. A failed paint cannot
 -- supply a spell, a sector or a key binding to secure code.
 local lists = {}
 local function changed(name,value)
     if name == "ap-choice" then
-        if not value or not wheel.owner or InCombatLockdown() or nativeOpen() then return end
+        if not value or not wheel.owner or nativeOpen() then return end
+        if wheel.combat then
+            wheel.selected = value
+            return
+        end
+        if InCombatLockdown() then return end
         wheel.highlight(value)
     elseif value then
         local h = bar.header
         wheel.id, wheel.last = value, "open"
+        if h:GetAttribute("ap-combat") then
+            wheel.owner, wheel.combat, wheel.selected = value, true, nil
+            return
+        end
         if InCombatLockdown() or nativeOpen() then
             wheel.last = "unavailable"
             return
@@ -245,7 +339,7 @@ local function changed(name,value)
         if wheel.last == "open" then wheel.last = "closed" end
         return
     end
-    if wheel.owner then displayState:SetAttribute("visible",1) end
+    if wheel.owner and not InCombatLockdown() then displayState:SetAttribute("visible",1) end
 end
 
 local lastNotice
@@ -256,7 +350,7 @@ function wheel.changed(name,value)
         local now = GetTime()
         if not lastNotice or now - lastNotice >= 3 then
             lastNotice = now
-            app.say("Spell groups open outside combat. Bind an individual spell to use it in combat.")
+            app.say("Spell group not prepared for combat. Open it again after combat, or bind an individual spell.")
         end
         return
     end
@@ -266,26 +360,35 @@ function wheel.changed(name,value)
         wheel.last,bar.lastError = "display error","Spell wheel: "..tostring(err)
     end
     if name == "ap-wheel" or not ok then
-        wheel.axes = wheel.owner and axisValue() == 1 or false
+        wheel.axes = wheel.owner and not wheel.combat and axisValue() == 1 or false
         queueAxes()
     end
 end
 
 local OPEN = [[
     local id, action, index, mode = ...
-    if PlayerInCombat() then
+    local fighting = PlayerInCombat()
+    if fighting and not self:GetAttribute("ap-combat-ready-" .. id) then
         self:SetAttribute("ap-denied", nil)
         self:SetAttribute("ap-denied", id)
         return
     end
+    if self:RunAttribute("ap-native") then return end
     if SecureCmdOptionParse("[@player,dead] 1; 0") == "1" then return end
     self:GetFrameRef("ap-display"):SetAttribute("visible", nil)
     self:SetAttribute("ap-input", nil)
+    self:SetAttribute("ap-combat", fighting and 1 or nil)
     self:SetAttribute("ap-action", action)
     self:SetAttribute("ap-index", index)
     self:SetAttribute("ap-mode", mode)
     self:SetAttribute("ap-choice", nil)
     self:SetAttribute("ap-ticks", 0)
+    if fighting then
+        local f = self:GetFrameRef("ap-combat-" .. id)
+        if not f then self:SetAttribute("ap-combat", nil); return end
+        for i = 1,8 do f:GetFrameRef("choice-" .. i):Hide() end
+        f:Show()
+    end
     self:SetAttribute("ap-wheel", id)
     if not self:RunAttribute("ap-live") then return end
     self:RunAttribute("xiv-apply")
@@ -293,6 +396,12 @@ local OPEN = [[
 ]]
 
 local CLOSE = [[
+    if self:GetAttribute("ap-combat") then
+        local id = self:GetAttribute("ap-wheel")
+        local f = id and self:GetFrameRef("ap-combat-" .. id)
+        if f then f:Hide() end
+    end
+    self:SetAttribute("ap-combat", nil)
     self:GetFrameRef("ap-display"):SetAttribute("visible", nil)
     self:SetAttribute("ap-wheel", nil)
     self:SetAttribute("ap-choice", nil)
@@ -301,14 +410,30 @@ local CLOSE = [[
     for i = 1,4 do self:SetAttribute("ap-held-" .. i, nil) end
 ]]
 
--- A display cannot acknowledge a new selection during lockdown. Cancel
--- at the combat transition, and also guard input before its driver runs.
+-- Native class/pet popups always win. Only cached protected native frames
+-- are read by restricted code; never modify Blizzard's popup or bindings.
+local NATIVE = [[
+    for i = 1,3 do
+        local f = self:GetFrameRef("ap-native-" .. i)
+        if f and f:IsShown() then return true end
+    end
+]]
+
 local LIVE = [[
     local id = self:GetAttribute("ap-wheel")
     if not id then return end
-    if not PlayerInCombat() and self:GetFrameRef("ap-display"):GetAttribute("visible") then
-        local kind, current = GetActionInfo(self:GetAttribute("ap-action"))
-        if kind == "flyout" and current == id then return id end
+    local fighting = PlayerInCombat()
+    local safe = not self:RunAttribute("ap-native") and SecureCmdOptionParse("[@player,dead] 1; 0") ~= "1"
+    if safe then
+        local f = self:GetAttribute("ap-combat") and self:GetFrameRef("ap-combat-" .. id)
+        local pad = fighting and GetGamePadState()
+        local stick = pad and pad.sticks and pad.sticks[self:GetAttribute("ap-stick")]
+        local visible = fighting and f and f:IsVisible() and stick
+            or not fighting and not self:GetAttribute("ap-combat") and self:GetFrameRef("ap-display"):GetAttribute("visible")
+        if visible then
+            local kind, current = GetActionInfo(self:GetAttribute("ap-action"))
+            if kind == "flyout" and current == id then return id end
+        end
     end
     self:RunAttribute("ap-close")
     self:RunAttribute("xiv-apply")
@@ -317,14 +442,28 @@ local LIVE = [[
 local SELECT = [[
     local choice = ...
     if self:GetAttribute("ap-choice") == choice then return true end
-    self:GetFrameRef("ap-display"):SetAttribute("visible", nil)
+    local id = self:RunAttribute("ap-live")
+    if not id then return end
+    if self:GetAttribute("ap-combat") then
+        local f = self:GetFrameRef("ap-combat-" .. id)
+        if not f then return end
+        local old = self:GetAttribute("ap-choice")
+        if old then f:GetFrameRef("choice-" .. old):Hide() end
+        if choice and self:GetAttribute("ap-spell-" .. id .. "-" .. choice) then
+            f:GetFrameRef("choice-" .. choice):Show()
+        end
+    else
+        self:GetFrameRef("ap-display"):SetAttribute("visible", nil)
+    end
     self:SetAttribute("ap-choice", choice)
     return self:RunAttribute("ap-live")
 ]]
 
 local BIND = [[
     for i = 1,self:GetAttribute("ap-nkeys") do
-        self:SetBindingClick(true, self:GetAttribute("ap-key-" .. i), self:GetAttribute("ap-button-" .. i))
+        if not self:GetAttribute("ap-combat") or not self:GetAttribute("ap-axis-key-" .. i) then
+            self:SetBindingClick(true, self:GetAttribute("ap-key-" .. i), self:GetAttribute("ap-button-" .. i))
+        end
     end
 ]]
 
@@ -396,6 +535,7 @@ local INPUT = [[
         return false
     end
     if axis then
+        if h:GetAttribute("ap-combat") then return false end
         local key = "ap-held-" .. axis
         if down then
             h:SetAttribute(key, 1)
@@ -437,6 +577,15 @@ local INPUT = [[
     local choice = h:GetAttribute("ap-choice")
     local spell = choice and h:GetAttribute("ap-spell-" .. id .. "-" .. choice)
     if not spell then return false end
+    if h:GetAttribute("ap-combat") then
+        local f = h:GetFrameRef("ap-combat-" .. id)
+        local marker = f and f:GetFrameRef("choice-" .. choice)
+        if not marker or not marker:IsVisible() then
+            h:RunAttribute("ap-close")
+            h:RunAttribute("xiv-apply")
+            return false
+        end
+    end
     h:RunAttribute("ap-close")
     h:RunAttribute("xiv-apply")
     self:SetAttribute("spell", spell)
@@ -455,6 +604,7 @@ local function setup(h)
     h:SetAttribute("ap-open",OPEN)
     h:SetAttribute("ap-close",CLOSE)
     h:SetAttribute("ap-live",LIVE)
+    h:SetAttribute("ap-native",NATIVE)
     h:SetAttribute("ap-select",SELECT)
     h:SetAttribute("ap-bind",BIND)
     h:SetAttribute("ap-aim",AIM)
@@ -537,6 +687,7 @@ local function configureKeys(h,withAxes)
         if type(control[2]) ~= "number" or withAxes then
             for _,key in ipairs(app.Pad.allVariants(control[1])) do
                 n = n+1
+                h:SetAttribute("ap-axis-key-"..n,type(control[2]) == "number" and 1 or nil)
                 h:SetAttribute("ap-key-"..n,key)
                 h:SetAttribute("ap-button-"..n,"AstraPadWheelKey"..i)
             end
@@ -579,6 +730,13 @@ end
 local function configure()
     local h = bar.header
     if not wheel.ready then setup(h) end
+    for i,name in ipairs({"GamepadPetActionFlyout","GamepadPetSpellFlyout","GamepadSpellFlyout"}) do
+        local f = _G[name]
+        -- Frame refs resolve in combat only for protected frames.
+        if f and f.IsProtected and f:IsProtected() and not (f.IsForbidden and f:IsForbidden()) then
+            h:SetFrameRef("ap-native-"..i,f)
+        end
+    end
     local active, source = h:GetAttribute("ap-wheel"), h:GetAttribute("ap-action")
     local stillHere
     local updated = {}
@@ -599,6 +757,7 @@ local function configure()
     for id in pairs(lists) do
         if not updated[id] then
             h:SetAttribute("ap-ready-"..id,nil)
+            h:SetAttribute("ap-combat-ready-"..id,nil)
             for i = 1,8 do h:SetAttribute("ap-spell-"..id.."-"..i,nil) end
         end
     end
@@ -608,6 +767,9 @@ local function configure()
             h:SetAttribute("ap-spell-"..id.."-"..i,entry and entry.spell)
         end
         h:SetAttribute("ap-ready-"..id,true)
+        h:SetAttribute("ap-combat-ready-"..id,nil)
+        local ok,err = pcall(wheel.prepareCombat,h,list)
+        if not ok then bar.lastError = "Combat spell wheel: "..tostring(err) end
     end
     lists = updated
     refreshDevice()
@@ -675,7 +837,11 @@ app.on("PLAYER_REGEN_ENABLED",function()
     if devicePending then refreshDevice() end
     if owned or wheel.owner then syncAxes() end
 end)
-app.on("PLAYER_REGEN_DISABLED",dismiss)
+-- The secure state driver closes the previous wheel on either combat
+-- transition; the unlocked event must not dismiss a new combat wheel.
+app.on("PLAYER_REGEN_DISABLED",function()
+    if owned then syncAxes() end
+end)
 app.on("PLAYER_LEAVING_WORLD",dismiss)
 app.on("GAME_PAD_DISCONNECTED",dismiss)
 app.on("PLAYER_DEAD",dismiss)

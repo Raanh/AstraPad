@@ -393,7 +393,7 @@ local FORM = [[
 ]]
 
 local FIGHT = [[
-    if tonumber(newstate) == 1 and self:GetAttribute("ap-wheel") then
+    if self:GetAttribute("ap-wheel") and (tonumber(newstate) == 1 or self:GetAttribute("ap-combat")) then
         self:RunAttribute("ap-close")
         self:RunAttribute("xiv-apply")
     end

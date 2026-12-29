@@ -1075,6 +1075,31 @@ do
     function anchor:GetCenter() return nil,nil end
     assert(not wheel.openVisual(demons,2,"L") and not f.shown)
     print("PASS: scaled spell wheel in six modes, trigger release, edges, sparse directions and five looks")
+    local header = {refs={},attrs={}}
+    function header:SetFrameRef(k,v) self.refs[k]=v end
+    function header:SetAttribute(k,v) self.attrs[k]=v end
+    function Frame:SetFrameRef(k,v) self.refs=self.refs or {}; self.refs[k]=v end
+    wheel.prepareCombat(header,demons)
+    local secure = assert(header.refs["ap-combat-77"])
+    assert(header.attrs["ap-combat-ready-77"] and not secure.shown)
+    assert(secure.parent==UIParent and not secure.mouse)
+    assert(secure.slots[1].shown and not secure.slots[2].shown and secure.slots[3].shown)
+    assert(secure.title.text=="Summon Demon" and secure.refs["choice-1"].label.text=="Imp")
+    assert(secure.refs["choice-3"]==secure.choices[3] and not secure.choices[3].shown)
+    assert(secure.capture.capturesStick)
+    wheel.combat=true
+    assert(not secure.capture.scripts.OnGamepadStick(secure.capture,"Camera"))
+    assert(secure.capture.scripts.OnGamepadStick(secure.capture,"Movement"))
+    app.ClassWheels={current=function() return true end}
+    assert(secure.capture.scripts.OnGamepadStick(secure.capture,"Camera"))
+    app.ClassWheels=nil
+    wheel.combat=nil
+    local before=created
+    demons.slots[3].name="Updated rank"
+    wheel.prepareCombat(header,demons)
+    assert(header.refs["ap-combat-77"]==secure and created==before)
+    assert(secure.choices[3].label.text=="Updated rank")
+    print("PASS: cached combat renderer paints learned sectors, reuses protected panels and preserves native stick priority")
 end
 
 local function checkClassGlyph(badge, cell)

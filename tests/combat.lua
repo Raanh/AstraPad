@@ -12,6 +12,16 @@ local function snippet(source, name)
 end
 
 local frames, serial = {}, 0
+local combat, secureDepth = false,0
+local function securely(fn, ...)
+    secureDepth=secureDepth+1
+    local a,b=fn(...)
+    secureDepth=secureDepth-1
+    return a,b
+end
+local function protectedWrite(frame)
+    assert(not frame.wheelProtected or not combat or secureDepth>0, "insecure wheel write during lockdown")
+end
 local Frame = {
     RegisterEvent = noop, SetPoint = noop,
     SetSize = noop, Hide = noop, Show = noop,
@@ -38,11 +48,21 @@ function Frame:HookScript(event, fn)
     if event == "OnClick" then self.clickHook = fn end
 end
 function Frame:SetAttribute(key, value)
+    protectedWrite(self)
     local old = self.attr[key]
     self.attr[key] = value
-    if old ~= value and self.changed then self.changed(self, key, value) end
+    if old ~= value and self.changed then
+        local depth=secureDepth
+        secureDepth=0
+        self.changed(self,key,value)
+        secureDepth=depth
+    end
 end
 function Frame:SetShown(visible) self.shown = visible end
+function Frame:Show() protectedWrite(self); self.shown=true end
+function Frame:Hide() protectedWrite(self); self.shown=false end
+function Frame:IsShown() return self.shown end
+Frame.IsVisible = Frame.IsShown
 function Frame:GetAttribute(key) return self.attr[key] end
 function Frame:SetFrameRef(key, value) self.refs[key] = value end
 function Frame:GetFrameRef(key) return self.refs[key] end
@@ -53,7 +73,7 @@ function Frame:RunAttribute(key, ...)
     for i=1,n do
         if getmetatable(args[i]) == Frame then args[i] = nil end
     end
-    return snippet(assert(self.attr[key], key), key)(self, nil, nil, nil, nil, unpack(args, 1, n))
+    return securely(snippet(assert(self.attr[key], key), key), self, nil, nil, nil, nil, unpack(args, 1, n))
 end
 function Frame:SetBindingClick(_, key, name)
     serial = serial + 1
@@ -83,11 +103,11 @@ function SecureHandlerWrapScript(frame, event, owner, before, after)
         })
     end
 end
-local combat, drivers = false, {}
+local drivers = {}
 local function state(frame, key, value)
     frame:SetAttribute("state-" .. key, value)
     local source = frame:GetAttribute("_onstate-" .. key)
-    if source then snippet(source, key)(frame, nil, nil, nil, value) end
+    if source then securely(snippet(source,key),frame,nil,nil,nil,value) end
 end
 -- Evaluate only the conditions emitted by the form driver. A manual R1 pick
 -- must survive a repeat evaluation until the driver's result actually changes.
@@ -231,7 +251,7 @@ local function click(key, down, nativeButton)
     local button = assert(_G[name], "No button called " .. name)
     local after = {}
     for _, wrapper in ipairs(button.wraps) do
-        local result, message = wrapper.before(button, wrapper.owner, down)
+        local result, message = securely(wrapper.before,button,wrapper.owner,down)
         if result == false then return nil, false end
         if message and wrapper.after then after[#after+1] = {wrapper, message} end
     end
@@ -240,7 +260,7 @@ local function click(key, down, nativeButton)
     local unit = button:GetAttribute("unit")
     for i = #after, 1, -1 do
         local wrapper, message = unpack(after[i])
-        wrapper.after(button, wrapper.owner, down, message)
+        securely(wrapper.after,button,wrapper.owner,down,message)
     end
     return unit, true
 end
@@ -536,8 +556,10 @@ function GetGamePadState() return {buttons=held,sticks={{},stick}} end
 function GetFlyoutInfo(id)
     assert(not combat)
     if id == 10 then return "Summon Demon","",6,true end
+    if id == 11 then return "Aspects","",3,true end
 end
-function GetFlyoutSlotInfo(_,index)
+function GetFlyoutSlotInfo(id,index)
+    if id==11 then return unpack(({ {5118,5118,true,"Aspect of the Cheetah",0}, {13165,13165,true,"Aspect of the Hawk",0}, {13163,13163,false,"Aspect of the Monkey",0} })[index]) end
     local spells = {{688,688,true,"Imp",0},{689,689,true,"Imp",0},{690,690,false,"Succubus",0},
                     {697,701,true,"Voidwalker",0},{702,702,true,"Off spec",5},{703,703,true,"Pet",0}}
     return unpack(spells[index])
@@ -546,6 +568,25 @@ function GetCallPetSpellInfo(id) if id==703 then return 1,"" end end
 C_Spell.GetSpellTexture = function(id) return id+100 end
 assert(loadfile("AstraPad/SpellWheel.lua"))("AstraPad",app)
 local wheel = app.SpellWheel
+-- The renderer has its own suite; this test provides cached protected
+-- visual handles, including all eight secure selection overlays.
+local prepared = {}
+wheel.prepareCombat = function(h,list)
+    local f = prepared[list.id]
+    if not f then
+        f = CreateFrame("Frame")
+        f.wheelProtected=true
+        for i=1,8 do
+            local marker=CreateFrame("Frame")
+            marker.wheelProtected=true
+            f:SetFrameRef("choice-"..i,marker)
+        end
+        prepared[list.id]=f
+    end
+    f:Hide()
+    h:SetFrameRef("ap-combat-"..list.id,f)
+    h:SetAttribute("ap-combat-ready-"..list.id,true)
+end
 wheel.openVisual = function(list,index,mode)
     wheel.owner,wheel.list,wheel.index,wheel.mode = list.id,list,index,mode
     return true
@@ -554,6 +595,7 @@ wheel.highlight = function(index) wheel.selected=index end
 local groupSlot = bar.slotFor(1,"L",7)
 actions[groupSlot] = {"flyout",10}
 wheel.prepare()
+header:GetFrameRef("ap-display").wheelProtected=true
 assert(wheel.ready and not wheel.axes and axisMode=="0",bar.lastError)
 assert(header:GetAttribute("ap-ready-10"),bar.lastError)
 do
@@ -661,8 +703,13 @@ do
     equal(axisMode,"0","restore after combat")
     combat=true
     open()
-    assert(not wheel.axes and axisMode=="0" and not pending,"lockdown rejects wheel before requesting axes")
-    equal(header:GetAttribute("ap-wheel"),nil,"blocked launch cannot bind keys")
+    assert(not wheel.axes and axisMode=="0","no temporary axis change for combat wheel")
+    equal(header:GetAttribute("ap-wheel"),10,"cached combat wheel opens")
+    assert(prepared[10]:IsShown())
+    equal(binding("PADRSTICKUP"),nil,"combat uses analog selection and explicit confirm")
+    close()
+    flush()
+    assert(not prepared[10]:IsShown())
     combat=false
     axisMode="1"
     open()
@@ -697,9 +744,88 @@ do
     local up,right = "PADRSTICKUP","PADRSTICKRIGHT"
     local _,used = click(B,true)
     equal(used,false,"combat suppresses ordinary flyout action")
-    equal(header:GetAttribute("ap-wheel"),nil,"combat leaves the group closed")
+    equal(header:GetAttribute("ap-wheel"),10,"combat opens cached group")
+    equal(wheel.owner,10,"combat UI state")
+    assert(wheel.combat and prepared[10]:IsShown())
+    equal(binding("PADRSTICKUP"),nil,"no digital stick overrides in combat")
+    click(B,false)
+    stick.y=1
+    state(header,"xivtick","idle")
+    equal(wheel.selected,1,"combat analog selection")
+    assert(prepared[10]:GetFrameRef("choice-1"):IsShown())
+    stick.y=0
+    state(header,"xivtick","idle")
+    assert(prepared[10]:IsShown(),"centering does not cast")
+    click("PADDRIGHT",true)
+    equal(wheel.selected,3,"combat D-pad cycles learned spells")
+    assert(not prepared[10]:GetFrameRef("choice-1"):IsShown())
+    assert(prepared[10]:GetFrameRef("choice-3"):IsShown())
+    local _,continued=click("PAD1",true)
+    equal(continued,true,"physical confirm casts cached spell")
+    equal(AstraPadWheelKey1:GetAttribute("spell"),697,"combat spell ID")
+    assert(not prepared[10]:IsShown() and not wheel.owner)
     slots(1,"L")
+    click(B,true)
+    click(B,true)
+    assert(not prepared[10]:IsShown() and not wheel.owner)
+    slots(1,"L")
+    click(B,true)
+    actions[groupSlot]={"flyout",99}
+    click("PAD1",true)
+    assert(not prepared[10]:IsShown() and not wheel.owner)
+    actions[groupSlot]={"flyout",10}
+    slots(1,"L")
+    click(B,true)
     setCombat(false)
+    assert(not prepared[10]:IsShown() and not wheel.owner)
+    slots(1,"L")
+    print("PASS: prepared combat flyouts select, confirm, cancel, reject stale source and close on combat exit")
+    actions[groupSlot]={"flyout",11}
+    local nativePopup=CreateFrame("Frame")
+    nativePopup.IsProtected=function() return true end
+    GamepadSpellFlyout=nativePopup
+    wheel.prepare()
+    setCombat(true)
+    nativePopup:Show()
+    click(B,true)
+    assert(not wheel.owner and not prepared[11]:IsShown(),"native class wheel prevents opening")
+    nativePopup:Hide()
+    click(B,true)
+    assert(prepared[11]:IsShown())
+    click("PADDRIGHT",true)
+    equal(wheel.selected,1,"Cheetah")
+    click("PADDRIGHT",true)
+    equal(wheel.selected,2,"Hawk")
+    click("PAD1",true)
+    equal(AstraPadWheelKey1:GetAttribute("spell"),13165,"Hawk during combat")
+    assert(not wheel.owner and not prepared[11]:IsShown())
+    click(B,true)
+    click("PADDRIGHT",true)
+    nativePopup:Show()
+    local _,used=click("PAD1",true)
+    equal(used,false,"native popup takes priority without casting")
+    assert(not prepared[11]:IsShown())
+    nativePopup:Hide()
+    click(B,true)
+    click("PADDRIGHT",true)
+    securely(Frame.Hide,prepared[11]:GetFrameRef("choice-1"))
+    local _,used=click("PAD1",true)
+    equal(used,false,"invisible selection never casts")
+    assert(not prepared[11]:IsShown())
+    click(B,true)
+    click("PADDRIGHT",true)
+    local pad=GetGamePadState
+    GetGamePadState=function() return nil end
+    local _,used=click("PAD1",true)
+    equal(used,false,"no cast after controller disconnect")
+    assert(not prepared[11]:IsShown())
+    GetGamePadState=pad
+    setCombat(false)
+    GamepadSpellFlyout=nil
+    actions[groupSlot]={"flyout",10}
+    wheel.prepare()
+    print("PASS: Hunter Cheetah to Hawk, native popup priority, missing highlight and disconnected controller")
+
     local function open()
         local _,continued = click(B,true)
         equal(continued,false,"suppress ordinary flyout action")
